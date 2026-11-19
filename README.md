@@ -1,12 +1,15 @@
-# CA-Platform-backend
+﻿# CA-Platform-backend
 
-Backend API for the CA Platform, built with Node.js, Express, TypeScript, and MongoDB.
+Backend API for CA Platform using Express, TypeScript, Prisma, and MySQL.
 
 ## Run locally
 
-```bash
+Requirements: Node.js 20+, npm, and MySQL 8.
+
+```powershell
 npm install
+Copy-Item .env.example .env
 npm run dev
 ```
 
-Copy `.env.example` to `.env` and set private values before running outside local development. The server uses `PORT` for its HTTP port and `MONGODB_URI` for MongoDB.
+On Windows, `npm run dev` starts local MySQL on port 3307 and synchronizes the Prisma schema before starting the API. Set `DATABASE_URL` in `.env` to use another MySQL server. The API listens on port 5001 by default.
