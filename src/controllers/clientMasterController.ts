@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Client } from '../models/Client.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
+import { JobMaster } from '../models/prismaModels.js';
 import { Payment } from '../models/Operations.js';
 import { DocumentModel } from '../models/Document.js';
 import { ActivityLog } from '../models/Operations.js';
@@ -9,7 +10,7 @@ import { clientSchema } from '../validators/index.js';
 export const getClients = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const organizationId = req.user!.organizationId;
-    const { clientType, status, search, group, page = '1', limit = '10' } = req.query;
+    const { clientType, status, search, group, tagId, page = '1', limit = '10' } = req.query;
 
     const query: any = { organizationId };
 
@@ -19,6 +20,10 @@ export const getClients = async (req: Request, res: Response, next: NextFunction
 
     if (group && group !== 'All') {
       query.groupName = group;
+    }
+
+    if (tagId && tagId !== 'All') {
+      query.tagId = tagId;
     }
 
     if (status && status !== 'All') {
@@ -48,14 +53,51 @@ export const getClients = async (req: Request, res: Response, next: NextFunction
     const total = await Client.countDocuments(query);
     const clients = await Client.find(query)
       .populate('assignedEmployeeId', 'name designation')
+      .populate('tagId', 'tagName')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum);
 
+    const clientIds = clients.map((c: any) => c._id);
+    const [jobs, workAssignments] = clientIds.length > 0
+      ? await Promise.all([
+          JobMaster.find({ organizationId, clientId: { $in: clientIds } })
+            .populate('employeeId', 'name designation'),
+          WorkAssignment.find({ organizationId, clientId: { $in: clientIds } })
+            .populate('employeeId', 'name designation'),
+        ])
+      : [[], []];
+
+    const empMap = new Map<string, Map<string, { _id: string; name: string; designation?: string }>>();
+    const addEmp = (cId: string, emp: any) => {
+      if (!emp || typeof emp !== 'object' || !emp._id) return;
+      if (!empMap.has(cId)) empMap.set(cId, new Map());
+      empMap.get(cId)!.set(emp._id, {
+        _id: emp._id,
+        name: emp.name,
+        designation: emp.designation,
+      });
+    };
+
+    for (const c of clients) {
+      addEmp(c._id, c.assignedEmployeeId);
+    }
+    for (const j of jobs) {
+      addEmp(j.clientId, j.employeeId);
+    }
+    for (const w of workAssignments) {
+      addEmp(w.clientId, w.employeeId);
+    }
+
+    const enrichedClients = clients.map((c: any) => ({
+      ...c,
+      assignedEmployees: Array.from(empMap.get(c._id)?.values() || []),
+    }));
+
     res.json({
       success: true,
       data: {
-        clients,
+        clients: enrichedClients,
         pagination: {
           total,
           page: pageNum,
@@ -76,7 +118,8 @@ export const getClientById = async (req: Request, res: Response, next: NextFunct
 
     const client = await Client.findOne({ _id: id, organizationId })
       .populate('assignedEmployeeId', 'name designation email mobile')
-      .populate('financialYearId', 'yearName');
+      .populate('financialYearId', 'yearName')
+      .populate('tagId', 'tagName');
 
     if (!client) {
       res.status(404).json({ success: false, message: 'Client not found' });

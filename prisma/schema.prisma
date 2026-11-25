@@ -149,6 +149,7 @@ model Client {
   address          Json?
   financialYearId  String?   @db.VarChar(191)
   assignedEmployeeId String? @db.VarChar(191)
+  tagId            String?   @db.VarChar(191)
   status           String    @default("active") @db.VarChar(32)
   notes            String?   @db.Text
   createdAt        DateTime  @default(now())
@@ -158,9 +159,24 @@ model Client {
   @@index([organizationId, pan])
   @@index([organizationId])
   @@index([groupName])
+  @@index([tagId])
   @@index([name])
   @@index([status])
   @@map("clients")
+}
+
+model TagMaster {
+  id             String   @id @default(cuid()) @db.VarChar(191)
+  organizationId String   @db.VarChar(191)
+  tagName        String   @db.VarChar(191)
+  status         String   @default("active") @db.VarChar(32)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, tagName])
+  @@index([organizationId])
+  @@index([status])
+  @@map("tag_masters")
 }
 
 model TaxGroup {
@@ -433,4 +449,59 @@ model TaxFiling {
   @@index([reconciliationStatus])
   @@index([organizationId, taxRuleId, clientId, periodFrom, periodTo])
   @@map("tax_filings")
+}
+
+model JobMaster {
+  id                String    @id @default(cuid()) @db.VarChar(191)
+  organizationId    String    @db.VarChar(191)
+  jobCode           String    @db.VarChar(64)
+  clientId          String    @db.VarChar(191)
+  workMasterId      String    @db.VarChar(191)
+  employeeId        String    @db.VarChar(191)
+  assignedBy        String?   @db.VarChar(191)
+  assignedAt        DateTime  @default(now())
+  dueDate           DateTime?
+  priority          String    @default("Medium") @db.VarChar(32)
+  status            String    @default("Assigned") @db.VarChar(64)
+  completedAt       DateTime?
+  submittedAt       DateTime?
+  submittedBy       String?   @db.VarChar(191)
+  submissionRemarks String?   @db.Text
+  reviewedBy        String?   @db.VarChar(191)
+  reviewedAt        DateTime?
+  reviewRemarks     String?   @db.Text
+  isWorkPushed      Boolean   @default(false)
+  workPushReason    String?   @db.Text
+  workPushedAt      DateTime?
+  workPushedBy      String?   @db.VarChar(191)
+  remarks           String?   @db.Text
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([organizationId, jobCode])
+  @@index([organizationId])
+  @@index([clientId])
+  @@index([workMasterId])
+  @@index([employeeId])
+  @@index([status])
+  @@index([isWorkPushed])
+  @@map("job_masters")
+}
+
+model JobSwitchLog {
+  id             String   @id @default(cuid()) @db.VarChar(191)
+  organizationId String   @db.VarChar(191)
+  jobId          String   @db.VarChar(191)
+  fromEmployeeId String   @db.VarChar(191)
+  toEmployeeId   String   @db.VarChar(191)
+  switchedBy     String?  @db.VarChar(191)
+  switchedAt     DateTime @default(now())
+  reason         String   @db.Text
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([jobId])
+  @@index([fromEmployeeId])
+  @@index([toEmployeeId])
+  @@map("job_switch_logs")
 }

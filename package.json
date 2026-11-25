@@ -9,7 +9,6 @@
     "dev": "prisma generate && tsx watch src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
-    "seed": "tsx src/seeds/seed.ts",
     "prisma:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",

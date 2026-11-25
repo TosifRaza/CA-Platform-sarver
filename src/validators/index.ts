@@ -48,7 +48,13 @@ export const clientSchema = z.object({
     country: z.string().default('India').optional(),
   }).optional(),
   notes: z.string().optional(),
+  tagId: z.string().optional().nullable(),
   status: z.enum(['active', 'inactive', 'archived']).default('active').optional(),
+});
+
+export const tagMasterSchema = z.object({
+  tagName: z.string().trim().min(2, 'Tag name must be at least 2 characters'),
+  status: z.enum(['active', 'inactive']).default('active').optional(),
 });
 
 export const taxGroupSchema = z.object({
@@ -532,4 +538,36 @@ export const paymentSchema = z.object({
   status: z.enum(['Pending', 'Partial', 'Paid', 'Overdue', 'Cancelled']).default('Pending'),
   reference: z.string().optional(),
   notes: z.string().optional(),
+});
+
+export const jobMasterCreateSchema = z.object({
+  clientId: z.string().min(1, 'Client is required'),
+  workMasterId: z.string().min(1, 'Work is required'),
+  employeeId: z.string().min(1, 'Employee is required'),
+  assignedAt: z.string().optional(),
+  dueDate: z.string().optional().nullable(),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium').optional(),
+  remarks: z.string().optional(),
+});
+
+export const jobSubmitCompletionSchema = z.object({
+  completedAt: z.string().optional(),
+  submittedAt: z.string().optional(),
+  submissionRemarks: z.string().optional(),
+});
+
+export const jobReviewAcceptSchema = z.object({
+  reviewedAt: z.string().optional(),
+  reviewRemarks: z.string().optional(),
+});
+
+export const jobWorkPushSchema = z.object({
+  isWorkPushed: z.boolean(),
+  workPushReason: z.string().trim().optional(),
+});
+
+export const jobSwitchEmployeeSchema = z.object({
+  toEmployeeId: z.string().min(1, 'Target employee is required'),
+  reason: z.string().trim().min(3, 'Switch reason is required'),
+  switchedAt: z.string().optional(),
 });

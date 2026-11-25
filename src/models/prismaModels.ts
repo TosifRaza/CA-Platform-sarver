@@ -11,10 +11,13 @@ const delegates: Record<string, any> = {
   Branch: prisma.branch,
   Service: prisma.service,
   Client: prisma.client,
+  TagMaster: prisma.tagMaster,
   TaxGroup: prisma.taxGroup,
   TaxMaster: prisma.taxMaster,
   WorkMaster: prisma.workMaster,
   WorkAssignment: prisma.workAssignment,
+  JobMaster: prisma.jobMaster,
+  JobSwitchLog: prisma.jobSwitchLog,
   DocumentCategory: prisma.documentCategory,
   Document: prisma.document,
   Payment: prisma.payment,
@@ -25,7 +28,7 @@ const delegates: Record<string, any> = {
 
 const relationTargets: Record<string, Record<string, string>> = {
   Branch: { managerId: 'Employee' },
-  Client: { assignedEmployeeId: 'Employee', financialYearId: 'FinancialYear' },
+  Client: { assignedEmployeeId: 'Employee', financialYearId: 'FinancialYear', tagId: 'TagMaster' },
   Employee: { branchId: 'Branch', managerId: 'Employee' },
   WorkMaster: { taxId: 'TaxMaster' },
   WorkAssignment: {
@@ -33,6 +36,21 @@ const relationTargets: Record<string, Record<string, string>> = {
     workMasterId: 'WorkMaster',
     employeeId: 'Employee',
     assignedBy: 'User',
+  },
+  JobMaster: {
+    clientId: 'Client',
+    workMasterId: 'WorkMaster',
+    employeeId: 'Employee',
+    assignedBy: 'User',
+    submittedBy: 'User',
+    reviewedBy: 'User',
+    workPushedBy: 'User',
+  },
+  JobSwitchLog: {
+    jobId: 'JobMaster',
+    fromEmployeeId: 'Employee',
+    toEmployeeId: 'Employee',
+    switchedBy: 'User',
   },
   Document: {
     clientId: 'Client',
@@ -66,6 +84,7 @@ const dateFields: Record<string, string[]> = {
   Branch: ['createdAt', 'updatedAt'],
   Service: ['createdAt', 'updatedAt'],
   Client: ['incorporationDate', 'businessStartDate', 'createdAt', 'updatedAt'],
+  TagMaster: ['createdAt', 'updatedAt'],
   TaxGroup: ['createdAt', 'updatedAt'],
   TaxMaster: [
     'periodFrom', 'periodTo', 'originalDueDate', 'extendedDueDate', 'effectiveDueDate',
@@ -73,6 +92,8 @@ const dateFields: Record<string, string[]> = {
   ],
   WorkMaster: ['createdAt', 'updatedAt'],
   WorkAssignment: ['startDate', 'dueDate', 'completedAt', 'filedAt', 'createdAt', 'updatedAt'],
+  JobMaster: ['assignedAt', 'dueDate', 'completedAt', 'submittedAt', 'reviewedAt', 'workPushedAt', 'createdAt', 'updatedAt'],
+  JobSwitchLog: ['switchedAt', 'createdAt'],
   DocumentCategory: ['createdAt', 'updatedAt'],
   Document: ['createdAt', 'updatedAt'],
   Payment: ['paymentDate', 'createdAt', 'updatedAt'],
@@ -373,10 +394,13 @@ export const FinancialYear = createPrismaModel('FinancialYear') as any;
 export const Branch = createPrismaModel('Branch') as any;
 export const Service = createPrismaModel('Service') as any;
 export const Client = createPrismaModel('Client') as any;
+export const TagMaster = createPrismaModel('TagMaster') as any;
 export const TaxGroup = createPrismaModel('TaxGroup') as any;
 export const TaxMaster = createPrismaModel('TaxMaster') as any;
 export const WorkMaster = createPrismaModel('WorkMaster') as any;
 export const WorkAssignment = createPrismaModel('WorkAssignment') as any;
+export const JobMaster = createPrismaModel('JobMaster') as any;
+export const JobSwitchLog = createPrismaModel('JobSwitchLog') as any;
 export const DocumentCategory = createPrismaModel('DocumentCategory') as any;
 export const DocumentModel = createPrismaModel('Document') as any;
 export const Payment = createPrismaModel('Payment') as any;

@@ -10,6 +10,8 @@ import * as taxFilingCtrl from '../controllers/taxFilingController.js';
 import * as workMasterCtrl from '../controllers/workMasterController.js';
 import * as clientCtrl from '../controllers/clientMasterController.js';
 import * as workAssignCtrl from '../controllers/workAssignmentController.js';
+import * as tagCtrl from '../controllers/tagMasterController.js';
+import * as jobCtrl from '../controllers/jobMasterController.js';
 import * as empCtrl from '../controllers/employeeMasterController.js';
 import * as mastersCtrl from '../controllers/mastersController.js';
 import * as docCtrl from '../controllers/documentController.js';
@@ -63,6 +65,12 @@ router.post('/work-masters', authenticate, requireRole(['Super Admin', 'CA Admin
 router.put('/work-masters/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), workMasterCtrl.updateWorkMaster);
 router.delete('/work-masters/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), workMasterCtrl.deleteWorkMaster);
 
+// --- Tag Master Routes ---
+router.get('/tags', authenticate, tagCtrl.getTags);
+router.post('/tags', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), tagCtrl.createTag);
+router.put('/tags/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), tagCtrl.updateTag);
+router.delete('/tags/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), tagCtrl.deleteTag);
+
 // --- Client Routes ---
 router.get('/clients', authenticate, clientCtrl.getClients);
 router.get('/clients/export', authenticate, clientCtrl.exportClientsCSV);
@@ -79,6 +87,17 @@ router.post('/work-assignments', authenticate, requireRole(['Super Admin', 'CA A
 router.put('/work-assignments/:id', authenticate, workAssignCtrl.updateWorkAssignment);
 router.patch('/work-assignments/:id/status', authenticate, workAssignCtrl.updateWorkStatus);
 router.delete('/work-assignments/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), workAssignCtrl.deleteWorkAssignment);
+
+// --- Job Master Routes ---
+router.get('/jobs', authenticate, jobCtrl.getJobs);
+router.get('/jobs/:id', authenticate, jobCtrl.getJobById);
+router.post('/jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJob);
+router.patch('/jobs/:id/start', authenticate, jobCtrl.startJob);
+router.patch('/jobs/:id/submit-completion', authenticate, jobCtrl.submitJobCompletion);
+router.patch('/jobs/:id/review-accept', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.reviewAndAcceptJob);
+router.patch('/jobs/:id/work-push', authenticate, jobCtrl.toggleWorkPushFlag);
+router.post('/jobs/:id/switch-employee', authenticate, jobCtrl.switchJobEmployee);
+router.delete('/jobs/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), jobCtrl.deleteJob);
 
 // --- Employee Master Routes ---
 router.get('/employees', authenticate, empCtrl.getEmployees);
