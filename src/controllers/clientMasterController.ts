@@ -126,17 +126,60 @@ export const getClientById = async (req: Request, res: Response, next: NextFunct
       return;
     }
 
-    // Related works
-    const works = await WorkAssignment.find({ organizationId, clientId: id })
-      .populate('workMasterId', 'workName category timeline')
-      .populate('employeeId', 'name')
-      .sort({ createdAt: -1 });
+    // Related works (WorkAssignment + JobMaster)
+    const [workAssignments, jobs] = await Promise.all([
+      WorkAssignment.find({ organizationId, clientId: id })
+        .populate('workMasterId', 'workName category timeline defaultDocumentFiles')
+        .populate('employeeId', 'name')
+        .sort({ createdAt: -1 }),
+      JobMaster.find({ organizationId, clientId: id })
+        .populate('workMasterId', 'workName category timeline defaultDocumentFiles')
+        .populate('employeeId', 'name')
+        .sort({ assignedAt: -1 }),
+    ]);
+
+    const normalizedJobs = jobs.map((j: any) => ({
+      ...j,
+      dueDate: j.dueDate || j.assignedAt,
+      isJob: true,
+    }));
+    const works = [...normalizedJobs, ...workAssignments];
 
     // Related payments
     const payments = await Payment.find({ organizationId, clientId: id }).sort({ paymentDate: -1 });
 
-    // Related documents
-    const documents = await DocumentModel.find({ organizationId, clientId: id }).sort({ createdAt: -1 });
+    // Related documents (client uploads + work template uploaded documents)
+    const clientDocs = await DocumentModel.find({ organizationId, clientId: id }).sort({ createdAt: -1 });
+    const docMap = new Map<string, any>();
+    for (const d of clientDocs) {
+      docMap.set(d._id, {
+        _id: d._id,
+        documentId: d._id,
+        documentName: d.description || d.originalName,
+        originalName: d.originalName,
+        workName: null,
+        createdAt: d.createdAt,
+      });
+    }
+    for (const w of works) {
+      const files = w.workMasterId?.defaultDocumentFiles;
+      if (Array.isArray(files)) {
+        for (const f of files) {
+          const docId = f.documentId || f.fileName;
+          if (docId && !docMap.has(docId)) {
+            docMap.set(docId, {
+              _id: docId,
+              documentId: f.documentId,
+              documentName: f.documentName || f.fileName,
+              originalName: f.fileName,
+              workName: w.workMasterId?.workName || null,
+              createdAt: w.createdAt,
+            });
+          }
+        }
+      }
+    }
+    const documents = Array.from(docMap.values());
 
     res.json({
       success: true,

@@ -544,6 +544,7 @@ export const jobMasterCreateSchema = z.object({
   clientId: z.string().min(1, 'Client is required'),
   workMasterId: z.string().min(1, 'Work is required'),
   employeeId: z.string().min(1, 'Employee is required'),
+  period: z.string().trim().optional().nullable(),
   assignedAt: z.string().optional(),
   dueDate: z.string().optional().nullable(),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium').optional(),

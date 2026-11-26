@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { WorkAssignment } from '../models/WorkAssignment.js';
+import { JobMaster } from '../models/prismaModels.js';
 import { WorkMaster } from '../models/WorkMaster.js';
 import { Client } from '../models/Client.js';
 import { Employee } from '../models/Employee.js';
@@ -126,6 +127,28 @@ export const createWorkAssignment = async (req: Request, res: Response, next: Ne
     const employee = await Employee.findOne({ _id: validated.employeeId, organizationId });
     if (!employee) {
       res.status(404).json({ success: false, message: 'Employee not found' });
+      return;
+    }
+
+    const [existingActiveWork, existingActiveJob] = await Promise.all([
+      WorkAssignment.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+        status: { $ne: 'Cancelled' },
+      }),
+      JobMaster.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+      }),
+    ]);
+
+    if (existingActiveWork || existingActiveJob) {
+      res.status(409).json({
+        success: false,
+        message: `"${workMaster.workName}" is already assigned for ${client.name}.`,
+      });
       return;
     }
 

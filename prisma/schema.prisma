@@ -458,6 +458,7 @@ model JobMaster {
   clientId          String    @db.VarChar(191)
   workMasterId      String    @db.VarChar(191)
   employeeId        String    @db.VarChar(191)
+  period            String?   @db.VarChar(64)
   assignedBy        String?   @db.VarChar(191)
   assignedAt        DateTime  @default(now())
   dueDate           DateTime?
@@ -483,6 +484,7 @@ model JobMaster {
   @@index([clientId])
   @@index([workMasterId])
   @@index([employeeId])
+  @@index([period])
   @@index([status])
   @@index([isWorkPushed])
   @@map("job_masters")

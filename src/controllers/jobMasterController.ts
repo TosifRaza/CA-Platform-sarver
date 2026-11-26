@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import {
   JobMaster,
   JobSwitchLog,
+  WorkAssignment,
   Client,
   WorkMaster,
   Employee,
@@ -72,6 +73,7 @@ export const getJobs = async (req: Request, res: Response, next: NextFunction): 
     if (search) {
       query.$or = [
         { jobCode: { $regex: search, $options: 'i' } },
+        { period: { $regex: search, $options: 'i' } },
         { remarks: { $regex: search, $options: 'i' } },
         { workPushReason: { $regex: search, $options: 'i' } },
       ];
@@ -167,8 +169,76 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    const count = await JobMaster.countDocuments({ organizationId });
-    const jobCode = `JOB-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
+    const periodValue = validated.period?.trim() || null;
+
+    const [existingActiveJob, existingSamePeriodJob, existingSamePeriodClientJobs, existingActiveWork] = await Promise.all([
+      JobMaster.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+        status: { $ne: 'Completed' },
+      }),
+      periodValue
+        ? JobMaster.findOne({
+            organizationId,
+            clientId: client._id,
+            workMasterId: workMaster._id,
+            period: periodValue,
+          })
+        : Promise.resolve(null),
+      periodValue && workMaster.taxId
+        ? JobMaster.find({
+            organizationId,
+            clientId: client._id,
+            period: periodValue,
+          }).populate('workMasterId', 'workName taxId')
+        : Promise.resolve([]),
+      WorkAssignment.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+        status: { $nin: ['Completed', 'Filed', 'Cancelled'] },
+      }),
+    ]);
+
+    if (existingSamePeriodJob) {
+      res.status(409).json({
+        success: false,
+        message: `"${workMaster.workName}" for ${periodValue} is already assigned for ${client.name}.`,
+      });
+      return;
+    }
+
+    const existingSameTaxJob = (existingSamePeriodClientJobs as any[]).find(
+      (j) => j.workMasterId?.taxId && String(j.workMasterId.taxId) === String(workMaster.taxId)
+    );
+    if (existingSameTaxJob) {
+      res.status(409).json({
+        success: false,
+        message: `A work under the same Tax ("${existingSameTaxJob.workMasterId?.workName}") for ${periodValue} is already assigned to ${client.name}.`,
+      });
+      return;
+    }
+
+    if (existingActiveJob || existingActiveWork) {
+      res.status(409).json({
+        success: false,
+        message: `"${workMaster.workName}" is currently active for ${client.name}. Complete it before assigning a new period.`,
+      });
+      return;
+    }
+
+    const existingJobs = await JobMaster.find({ organizationId }).select('jobCode');
+    const year = new Date().getFullYear();
+    const prefix = `JOB-${year}-`;
+    let maxSeq = 0;
+    for (const j of existingJobs) {
+      if (typeof j.jobCode === 'string' && j.jobCode.startsWith(prefix)) {
+        const num = parseInt(j.jobCode.slice(prefix.length), 10);
+        if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+      }
+    }
+    const jobCode = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 
     const job = await JobMaster.create({
       organizationId,
@@ -176,6 +246,7 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
       clientId: client._id,
       workMasterId: workMaster._id,
       employeeId: employee._id,
+      period: periodValue,
       assignedBy: req.user!.userId,
       assignedAt: validated.assignedAt ? new Date(validated.assignedAt) : new Date(),
       dueDate: validated.dueDate ? new Date(validated.dueDate) : null,

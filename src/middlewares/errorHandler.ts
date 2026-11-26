@@ -11,9 +11,11 @@ export const errorHandler = (
 
   // Zod Validation Error
   if (err instanceof ZodError) {
+    const first = err.errors[0];
+    const fieldName = first?.path?.length ? first.path.join('.') : '';
     res.status(400).json({
       success: false,
-      message: err.errors[0]?.message || 'Validation failed',
+      message: fieldName ? `${fieldName}: ${first.message}` : (first?.message || 'Validation failed'),
       errors: err.errors.map((e) => ({
         field: e.path.join('.'),
         message: e.message,
@@ -24,11 +26,18 @@ export const errorHandler = (
 
   // Prisma unique constraint error
   if (err.code === 'P2002') {
-    const field = Array.isArray(err.meta?.target) ? err.meta.target[0] : err.meta?.target || 'field';
+    let field = Array.isArray(err.meta?.target)
+      ? err.meta.target.join(', ')
+      : err.meta?.target;
+    if (!field && typeof err.message === 'string') {
+      const match = err.message.match(/constraint failed on the.*?:\s*\(`?([^`)\n]+)`?\)/i)
+        || err.message.match(/for key '([^']+)'/i);
+      if (match?.[1]) field = match[1];
+    }
     res.status(409).json({
       success: false,
-      message: `A record with this ${field} already exists.`,
-      field,
+      message: `Duplicate value for ${field || 'unique field'}. A record already exists.`,
+      field: field || 'unknown',
     });
     return;
   }

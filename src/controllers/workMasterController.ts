@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { WorkMaster } from '../models/WorkMaster.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
+import { JobMaster } from '../models/prismaModels.js';
 import { Employee } from '../models/Employee.js';
 import { Client } from '../models/Client.js';
 import { TaxMaster } from '../models/TaxMaster.js';
@@ -54,17 +55,27 @@ export const getWorkMasters = async (req: Request, res: Response, next: NextFunc
 
     const total = await WorkMaster.countDocuments(query);
     const works = await WorkMaster.find(query)
-      .populate('taxId', 'taxName taxGroup frequency dueDateRule description periodFrom periodTo submissionDate priority reconciliationRequired')
+      .populate('taxId', 'taxName taxGroup frequency dueDateRule description periodFrom periodTo filingPeriod filingSchedule applicableFinancialYear submissionDate priority reconciliationRequired')
       .sort({ workId: 1 })
       .skip(skip)
       .limit(limitNum);
 
-    // Compute assigned employees & clients for these Work Masters
-    const assignments = await WorkAssignment.find({
-      organizationId,
-      workMasterId: { $in: works.map((work: any) => work._id) },
-      status: { $ne: 'Cancelled' },
-    });
+    // Compute assigned employees & clients for these Work Masters (WorkAssignment + JobMaster)
+    const workIds = works.map((work: any) => work._id);
+    const [workAssignments, jobs] = workIds.length > 0
+      ? await Promise.all([
+          WorkAssignment.find({
+            organizationId,
+            workMasterId: { $in: workIds },
+            status: { $ne: 'Cancelled' },
+          }),
+          JobMaster.find({
+            organizationId,
+            workMasterId: { $in: workIds },
+          }),
+        ])
+      : [[], []];
+    const assignments = [...workAssignments, ...jobs];
     const employeeIds = [...new Set(assignments.map((assignment: any) => assignment.employeeId))];
     const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }) : [];
     const employeeById = new Map<string, any>(employees.map((employee: any) => [employee._id, employee]));
@@ -161,14 +172,32 @@ export const getWorkMasterAssignments = async (req: Request, res: Response, next
       return;
     }
 
-    const assignments = await WorkAssignment.find({
-      organizationId,
-      workMasterId: id,
-      status: { $ne: 'Cancelled' },
-    })
-      .populate('employeeId', 'name employeeCode designation email mobile department')
-      .populate('clientId', 'name businessName clientCode pan mobile email')
-      .sort({ dueDate: 1 });
+    const [workAssignments, jobs] = await Promise.all([
+      WorkAssignment.find({
+        organizationId,
+        workMasterId: id,
+        status: { $ne: 'Cancelled' },
+      })
+        .populate('employeeId', 'name employeeCode designation email mobile department')
+        .populate('clientId', 'name businessName clientCode pan mobile email')
+        .sort({ dueDate: 1 }),
+      JobMaster.find({
+        organizationId,
+        workMasterId: id,
+      })
+        .populate('employeeId', 'name employeeCode designation email mobile department')
+        .populate('clientId', 'name businessName clientCode pan mobile email')
+        .sort({ assignedAt: -1 }),
+    ]);
+
+    const normalizedJobs = jobs.map((j: any) => ({
+      ...j,
+      workCode: '-',
+      dueDate: j.dueDate || j.assignedAt,
+      isJob: true,
+    }));
+
+    const assignments = [...normalizedJobs, ...workAssignments];
 
     // Group by employee
     const employeeMap = new Map<string, any>();
@@ -257,6 +286,28 @@ export const assignWorkMasterToEmployee = async (req: Request, res: Response, ne
     const client = await Client.findOne({ _id: clientId, organizationId });
     if (!client) {
       res.status(404).json({ success: false, message: 'Client not found' });
+      return;
+    }
+
+    const [existingActiveWork, existingActiveJob] = await Promise.all([
+      WorkAssignment.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+        status: { $ne: 'Cancelled' },
+      }),
+      JobMaster.findOne({
+        organizationId,
+        clientId: client._id,
+        workMasterId: workMaster._id,
+      }),
+    ]);
+
+    if (existingActiveWork || existingActiveJob) {
+      res.status(409).json({
+        success: false,
+        message: `"${workMaster.workName}" is already assigned for ${client.name}.`,
+      });
       return;
     }
 

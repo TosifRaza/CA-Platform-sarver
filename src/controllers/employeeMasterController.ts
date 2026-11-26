@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Employee } from '../models/Employee.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
+import { JobMaster } from '../models/prismaModels.js';
 import { Client } from '../models/Client.js';
 import { WorkMaster } from '../models/WorkMaster.js';
 import { TaxMaster } from '../models/TaxMaster.js';
@@ -46,15 +47,24 @@ export const getEmployees = async (req: Request, res: Response, next: NextFuncti
       .skip(skip)
       .limit(limitNum);
 
-    // Compute assigned works & client stats for each employee
+    // Compute assigned works & client stats for each employee (WorkAssignment + JobMaster)
     const statsMap = new Map<string, any>();
-    const assignmentStats = await WorkAssignment.find({
-      organizationId,
-      employeeId: { $in: employees.map((employee: any) => employee._id) },
-      status: { $ne: 'Cancelled' },
-    });
-    assignmentStats.forEach((assignment: any) => {
-      const employeeKey = String(assignment.employeeId);
+    const employeeIds = employees.map((employee: any) => employee._id);
+    const [assignmentStats, jobStats] = employeeIds.length > 0
+      ? await Promise.all([
+          WorkAssignment.find({
+            organizationId,
+            employeeId: { $in: employeeIds },
+            status: { $ne: 'Cancelled' },
+          }),
+          JobMaster.find({
+            organizationId,
+            employeeId: { $in: employeeIds },
+          }),
+        ])
+      : [[], []];
+
+    const recordStat = (employeeKey: string, clientId: any, status: string) => {
       const stats = statsMap.get(employeeKey) || {
         totalWorks: 0,
         clients: new Set<string>(),
@@ -62,10 +72,21 @@ export const getEmployees = async (req: Request, res: Response, next: NextFuncti
         completedWorks: 0,
       };
       stats.totalWorks += 1;
-      stats.clients.add(String(assignment.clientId));
-      if (['Pending', 'In Progress', 'Under Review'].includes(assignment.status)) stats.pendingWorks += 1;
-      if (['Completed', 'Filed'].includes(assignment.status)) stats.completedWorks += 1;
+      if (clientId) stats.clients.add(String(clientId));
+      if (['Pending', 'Assigned', 'In Progress', 'Paused', 'Under Review', 'Submitted for Review'].includes(status)) {
+        stats.pendingWorks += 1;
+      }
+      if (['Completed', 'Filed'].includes(status)) {
+        stats.completedWorks += 1;
+      }
       statsMap.set(employeeKey, stats);
+    };
+
+    assignmentStats.forEach((assignment: any) => {
+      recordStat(String(assignment.employeeId), assignment.clientId, assignment.status);
+    });
+    jobStats.forEach((job: any) => {
+      recordStat(String(job.employeeId), job.clientId, job.status);
     });
 
     const employeesWithStats = employees.map((emp: any) => {
@@ -228,14 +249,32 @@ export const getEmployeeAssignedWorks = async (req: Request, res: Response, next
       return;
     }
 
-    const works = await WorkAssignment.find({
-      organizationId,
-      employeeId: id,
-      status: { $ne: 'Cancelled' },
-    })
-      .populate('clientId', 'name businessName pan clientCode mobile email')
-      .populate('workMasterId', 'workName category timeline defaultPriority defaultChecklist')
-      .sort({ dueDate: 1 });
+    const [workAssignments, jobs] = await Promise.all([
+      WorkAssignment.find({
+        organizationId,
+        employeeId: id,
+        status: { $ne: 'Cancelled' },
+      })
+        .populate('clientId', 'name businessName pan clientCode mobile email')
+        .populate('workMasterId', 'workName category timeline defaultPriority defaultChecklist')
+        .sort({ dueDate: 1 }),
+      JobMaster.find({
+        organizationId,
+        employeeId: id,
+      })
+        .populate('clientId', 'name businessName pan clientCode mobile email')
+        .populate('workMasterId', 'workName category timeline defaultPriority')
+        .sort({ assignedAt: -1 }),
+    ]);
+
+    const normalizedJobs = jobs.map((j: any) => ({
+      ...j,
+      workCode: '-',
+      dueDate: j.dueDate || j.assignedAt,
+      isJob: true,
+    }));
+
+    const works = [...normalizedJobs, ...workAssignments];
 
     // Client-wise grouping so you see which works are assigned for which client & count
     const clientMap = new Map<string, any>();
@@ -278,7 +317,9 @@ export const getEmployeeAssignedWorks = async (req: Request, res: Response, next
       stats: {
         totalWorks: works.length,
         uniqueClients: clientSummary.length,
-        pending: works.filter((w: any) => ['Pending', 'In Progress', 'Under Review'].includes(w.status)).length,
+        pending: works.filter((w: any) =>
+          ['Pending', 'Assigned', 'In Progress', 'Paused', 'Under Review', 'Submitted for Review'].includes(w.status)
+        ).length,
         completed: works.filter((w: any) => ['Completed', 'Filed'].includes(w.status)).length,
       },
     });
