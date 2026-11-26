@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Employee } from '../models/Employee.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
-import { JobMaster } from '../models/prismaModels.js';
+import { JobMaster, EmployeeCategory, EmployeeGroup } from '../models/prismaModels.js';
 import { Client } from '../models/Client.js';
 import { WorkMaster } from '../models/WorkMaster.js';
 import { TaxMaster } from '../models/TaxMaster.js';
@@ -405,6 +405,150 @@ export const assignWorkToEmployee = async (req: Request, res: Response, next: Ne
       message: `Successfully assigned ${workMaster.workName} to ${employee.name}`,
       data: assignment,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --- Employee Category Sub-Master ---
+export const getEmployeeCategories = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const organizationId = req.user!.organizationId;
+    const categories = await EmployeeCategory.find({ organizationId }).sort({ createdAt: 1 });
+    res.json({ success: true, data: categories });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createEmployeeCategory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const organizationId = req.user!.organizationId;
+    const name = String(req.body?.name || '').trim();
+    if (name.length < 2) {
+      res.status(400).json({ success: false, message: 'Category name must be at least 2 characters' });
+      return;
+    }
+    const existing = await EmployeeCategory.findOne({ organizationId, name });
+    if (existing) {
+      res.status(409).json({ success: false, message: `Category "${name}" already exists` });
+      return;
+    }
+    const category = await EmployeeCategory.create({ organizationId, name, status: 'active' });
+    res.status(201).json({ success: true, message: 'Category created successfully', data: category });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateEmployeeCategory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const name = String(req.body?.name || '').trim();
+    if (name.length < 2) {
+      res.status(400).json({ success: false, message: 'Category name must be at least 2 characters' });
+      return;
+    }
+    const existing = await EmployeeCategory.findOne({ _id: id, organizationId });
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Category not found' });
+      return;
+    }
+    const duplicate = await EmployeeCategory.findOne({ organizationId, name });
+    if (duplicate && duplicate._id !== id) {
+      res.status(409).json({ success: false, message: `Category "${name}" already exists` });
+      return;
+    }
+    const updated = await EmployeeCategory.findOneAndUpdate({ _id: id, organizationId }, { name }, { new: true });
+    res.json({ success: true, message: 'Category updated successfully', data: updated });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteEmployeeCategory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const deleted = await EmployeeCategory.findOneAndDelete({ _id: id, organizationId });
+    if (!deleted) {
+      res.status(404).json({ success: false, message: 'Category not found' });
+      return;
+    }
+    res.json({ success: true, message: 'Category deleted successfully' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// --- Employee Group Sub-Master ---
+export const getEmployeeGroups = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const organizationId = req.user!.organizationId;
+    const groups = await EmployeeGroup.find({ organizationId }).sort({ createdAt: 1 });
+    res.json({ success: true, data: groups });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createEmployeeGroup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const organizationId = req.user!.organizationId;
+    const name = String(req.body?.name || '').trim();
+    if (name.length < 2) {
+      res.status(400).json({ success: false, message: 'Group name must be at least 2 characters' });
+      return;
+    }
+    const existing = await EmployeeGroup.findOne({ organizationId, name });
+    if (existing) {
+      res.status(409).json({ success: false, message: `Group "${name}" already exists` });
+      return;
+    }
+    const group = await EmployeeGroup.create({ organizationId, name, status: 'active' });
+    res.status(201).json({ success: true, message: 'Group created successfully', data: group });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateEmployeeGroup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const name = String(req.body?.name || '').trim();
+    if (name.length < 2) {
+      res.status(400).json({ success: false, message: 'Group name must be at least 2 characters' });
+      return;
+    }
+    const existing = await EmployeeGroup.findOne({ _id: id, organizationId });
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Group not found' });
+      return;
+    }
+    const duplicate = await EmployeeGroup.findOne({ organizationId, name });
+    if (duplicate && duplicate._id !== id) {
+      res.status(409).json({ success: false, message: `Group "${name}" already exists` });
+      return;
+    }
+    const updated = await EmployeeGroup.findOneAndUpdate({ _id: id, organizationId }, { name }, { new: true });
+    res.json({ success: true, message: 'Group updated successfully', data: updated });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteEmployeeGroup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const deleted = await EmployeeGroup.findOneAndDelete({ _id: id, organizationId });
+    if (!deleted) {
+      res.status(404).json({ success: false, message: 'Group not found' });
+      return;
+    }
+    res.json({ success: true, message: 'Group deleted successfully' });
   } catch (error) {
     next(error);
   }

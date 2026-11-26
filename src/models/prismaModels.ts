@@ -7,6 +7,8 @@ const delegates: Record<string, any> = {
   Organization: prisma.organization,
   User: prisma.user,
   Employee: prisma.employee,
+  EmployeeCategory: prisma.employeeCategory,
+  EmployeeGroup: prisma.employeeGroup,
   FinancialYear: prisma.financialYear,
   Branch: prisma.branch,
   Service: prisma.service,
@@ -80,6 +82,8 @@ const dateFields: Record<string, string[]> = {
   Organization: ['createdAt', 'updatedAt'],
   User: ['lastLogin', 'createdAt', 'updatedAt'],
   Employee: ['joiningDate', 'createdAt', 'updatedAt'],
+  EmployeeCategory: ['createdAt', 'updatedAt'],
+  EmployeeGroup: ['createdAt', 'updatedAt'],
   FinancialYear: ['startDate', 'endDate', 'createdAt', 'updatedAt'],
   Branch: ['createdAt', 'updatedAt'],
   Service: ['createdAt', 'updatedAt'],
@@ -390,6 +394,8 @@ export const createPrismaModel = (modelName: string) => ({
 export const Organization = createPrismaModel('Organization') as any;
 export const User = createPrismaModel('User') as any;
 export const Employee = createPrismaModel('Employee') as any;
+export const EmployeeCategory = createPrismaModel('EmployeeCategory') as any;
+export const EmployeeGroup = createPrismaModel('EmployeeGroup') as any;
 export const FinancialYear = createPrismaModel('FinancialYear') as any;
 export const Branch = createPrismaModel('Branch') as any;
 export const Service = createPrismaModel('Service') as any;

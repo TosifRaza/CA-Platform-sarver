@@ -100,6 +100,16 @@ router.post('/jobs/:id/switch-employee', authenticate, jobCtrl.switchJobEmployee
 router.delete('/jobs/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), jobCtrl.deleteJob);
 
 // --- Employee Master Routes ---
+router.get('/employees/categories', authenticate, empCtrl.getEmployeeCategories);
+router.post('/employees/categories', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), empCtrl.createEmployeeCategory);
+router.put('/employees/categories/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), empCtrl.updateEmployeeCategory);
+router.delete('/employees/categories/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), empCtrl.deleteEmployeeCategory);
+
+router.get('/employees/groups', authenticate, empCtrl.getEmployeeGroups);
+router.post('/employees/groups', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), empCtrl.createEmployeeGroup);
+router.put('/employees/groups/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), empCtrl.updateEmployeeGroup);
+router.delete('/employees/groups/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), empCtrl.deleteEmployeeGroup);
+
 router.get('/employees', authenticate, empCtrl.getEmployees);
 router.post('/employees', authenticate, requireRole(['Super Admin', 'CA Admin']), empCtrl.createEmployee);
 router.put('/employees/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), empCtrl.updateEmployee);

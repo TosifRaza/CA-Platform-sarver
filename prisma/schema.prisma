@@ -50,6 +50,7 @@ model Employee {
   mobile       String    @db.VarChar(64)
   designation  String    @db.VarChar(191)
   department   String    @db.VarChar(191)
+  groupName    String?   @db.VarChar(191)
   branchId     String?   @db.VarChar(191)
   managerId    String?   @db.VarChar(191)
   joiningDate  DateTime?
@@ -65,6 +66,32 @@ model Employee {
   @@index([name])
   @@index([status])
   @@map("employees")
+}
+
+model EmployeeCategory {
+  id             String   @id @default(cuid()) @db.VarChar(191)
+  organizationId String   @db.VarChar(191)
+  name           String   @db.VarChar(191)
+  status         String   @default("active") @db.VarChar(32)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("employee_categories")
+}
+
+model EmployeeGroup {
+  id             String   @id @default(cuid()) @db.VarChar(191)
+  organizationId String   @db.VarChar(191)
+  name           String   @db.VarChar(191)
+  status         String   @default("active") @db.VarChar(32)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("employee_groups")
 }
 
 model FinancialYear {
