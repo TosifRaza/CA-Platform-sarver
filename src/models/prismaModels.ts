@@ -81,7 +81,8 @@ const jsonArrayDefaults: Record<string, string[]> = {
   TaxMaster: ['applicableClientTypes', 'filingSchedule'],
   WorkMaster: ['defaultChecklist', 'defaultDocuments', 'defaultDocumentFiles'],
   WorkAssignment: ['checklist'],
-  ClientWorkMapping: ['workMasterIds'],
+  JobMaster: ['workMasterIds', 'employeeIds'],
+  ClientWorkMapping: ['workMasterIds', 'requestedDocuments'],
   DocumentCategory: ['allowedTypes'],
   TaxFiling: ['extensionHistory', 'documentIds', 'reminderDays'],
 };
@@ -106,7 +107,7 @@ const dateFields: Record<string, string[]> = {
   WorkAssignment: ['startDate', 'dueDate', 'completedAt', 'filedAt', 'createdAt', 'updatedAt'],
   JobMaster: ['assignedAt', 'dueDate', 'completedAt', 'submittedAt', 'reviewedAt', 'workPushedAt', 'createdAt', 'updatedAt'],
   JobSwitchLog: ['switchedAt', 'createdAt'],
-  ClientWorkMapping: ['createdAt', 'updatedAt'],
+  ClientWorkMapping: ['workGivenDate', 'documentRequestSentAt', 'createdAt', 'updatedAt'],
   DocumentCategory: ['createdAt', 'updatedAt'],
   Document: ['createdAt', 'updatedAt'],
   Payment: ['paymentDate', 'createdAt', 'updatedAt'],

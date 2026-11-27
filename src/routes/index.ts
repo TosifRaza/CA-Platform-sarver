@@ -95,11 +95,14 @@ router.post('/client-work-mappings', authenticate, requireRole(['Super Admin', '
 router.put('/client-work-mappings/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.updateClientWorkMapping);
 router.delete('/client-work-mappings/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), clientWorkMapCtrl.deleteClientWorkMapping);
 router.post('/client-work-mappings/:id/convert-to-jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.convertMappingToJobs);
+router.post('/client-work-mappings/:id/request-documents', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.saveAndRequestDocuments);
 
 // --- Job Master Routes ---
 router.get('/jobs', authenticate, jobCtrl.getJobs);
 router.get('/jobs/:id', authenticate, jobCtrl.getJobById);
 router.post('/jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJob);
+router.post('/jobs/from-mapping', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJobFromMapping);
+router.patch('/jobs/:id/toggle-assign', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.toggleJobAssignStatus);
 router.patch('/jobs/:id/assign-employee', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.assignEmployeeToJob);
 router.patch('/jobs/:id/start', authenticate, jobCtrl.startJob);
 router.patch('/jobs/:id/submit-completion', authenticate, jobCtrl.submitJobCompletion);

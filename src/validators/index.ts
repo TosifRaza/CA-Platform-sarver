@@ -72,7 +72,7 @@ const taxMasterFieldsSchema = z.object({
   taxGroup: z.string().min(2, 'Tax group is required'),
   taxName: z.string().min(2, 'Tax name is required'),
   taxCode: z.string().optional(),
-  frequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).optional(),
+  frequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).default('Monthly').optional(),
   filingFrequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).optional(),
   dueDateRule: z.string().min(1, 'Due date rule is required').default('11th Next Month'),
   description: z.string().optional(),
@@ -569,8 +569,9 @@ export const jobWorkPushSchema = z.object({
 });
 
 export const jobSwitchEmployeeSchema = z.object({
+  fromEmployeeId: z.string().optional(),
   toEmployeeId: z.string().min(1, 'Target employee is required'),
-  reason: z.string().trim().min(3, 'Switch reason is required'),
+  reason: z.string().trim().min(3, 'Transfer reason is required'),
   switchedAt: z.string().optional(),
 });
 
@@ -581,11 +582,21 @@ export const jobAssignEmployeeSchema = z.object({
   remarks: z.string().optional().nullable(),
 });
 
+export const jobFromMappingSchema = z.object({
+  clientWorkMappingId: z.string().min(1, 'Client Work Mapping is required'),
+  employeeIds: z.array(z.string().min(1)).min(1, 'Select at least one employee'),
+  isAssigned: z.boolean().default(false).optional(),
+  dueDate: z.string().optional().nullable(),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium').optional(),
+  remarks: z.string().optional().nullable(),
+});
+
 export const clientWorkMappingSchema = z.object({
   clientId: z.string().min(1, 'Client is required'),
   companyName: z.string().trim().optional().nullable(),
   workMasterIds: z.array(z.string().min(1)).min(1, 'Select at least one work from Work Master'),
   period: z.string().trim().optional().nullable(),
   financialYearId: z.string().optional().nullable(),
+  workGivenDate: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
 });

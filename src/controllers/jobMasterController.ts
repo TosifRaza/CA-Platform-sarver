@@ -6,6 +6,7 @@ import {
   Client,
   WorkMaster,
   Employee,
+  ClientWorkMapping,
 } from '../models/prismaModels.js';
 import { ActivityLog, Notification } from '../models/Operations.js';
 import {
@@ -15,19 +16,45 @@ import {
   jobWorkPushSchema,
   jobSwitchEmployeeSchema,
   jobAssignEmployeeSchema,
+  jobFromMappingSchema,
 } from '../validators/index.js';
 
 const attachSwitchHistory = async (organizationId: string, jobs: any[]) => {
   if (jobs.length === 0) return [];
   const jobIds = jobs.map((j) => j._id);
-  const logs = await JobSwitchLog.find({
-    organizationId,
-    jobId: { $in: jobIds },
-  })
-    .populate('fromEmployeeId', 'name employeeCode designation')
-    .populate('toEmployeeId', 'name employeeCode designation')
-    .populate('switchedBy', 'name email')
-    .sort({ switchedAt: -1 });
+  const allWorkIds = Array.from(
+    new Set(
+      jobs.flatMap((j) =>
+        Array.isArray(j.workMasterIds) ? j.workMasterIds.map(String) : []
+      )
+    )
+  );
+  const allEmployeeIds = Array.from(
+    new Set(
+      jobs.flatMap((j) =>
+        Array.isArray(j.employeeIds) ? j.employeeIds.map(String) : []
+      )
+    )
+  );
+
+  const [logs, extraWorks, extraEmployees] = await Promise.all([
+    JobSwitchLog.find({
+      organizationId,
+      jobId: { $in: jobIds },
+    })
+      .populate('fromEmployeeId', 'name employeeCode designation')
+      .populate('toEmployeeId', 'name employeeCode designation')
+      .populate('switchedBy', 'name email')
+      .sort({ switchedAt: -1 }),
+    allWorkIds.length > 0
+      ? WorkMaster.find({ organizationId, _id: { $in: allWorkIds } })
+      : Promise.resolve([]),
+    allEmployeeIds.length > 0
+      ? Employee.find({ organizationId, _id: { $in: allEmployeeIds } }).select(
+          'name employeeCode designation email mobile'
+        )
+      : Promise.resolve([]),
+  ]);
 
   const logMap = new Map<string, any[]>();
   for (const log of logs) {
@@ -36,10 +63,30 @@ const attachSwitchHistory = async (organizationId: string, jobs: any[]) => {
     logMap.set(log.jobId, list);
   }
 
-  return jobs.map((job) => ({
-    ...job,
-    switchHistory: logMap.get(job._id) || [],
-  }));
+  const workMap = new Map<string, any>(extraWorks.map((w: any) => [String(w._id), w]));
+  const empMap = new Map<string, any>(extraEmployees.map((e: any) => [String(e._id), e]));
+
+  return jobs.map((job) => {
+    const worksList =
+      Array.isArray(job.workMasterIds) && job.workMasterIds.length > 0
+        ? job.workMasterIds.map((id: any) => workMap.get(String(id))).filter(Boolean)
+        : job.workMasterId
+        ? [job.workMasterId]
+        : [];
+    const employeesList =
+      Array.isArray(job.employeeIds) && job.employeeIds.length > 0
+        ? job.employeeIds.map((id: any) => empMap.get(String(id))).filter(Boolean)
+        : job.employeeId
+        ? [job.employeeId]
+        : [];
+
+    return {
+      ...job,
+      works: worksList,
+      employees: employeesList,
+      switchHistory: logMap.get(job._id) || [],
+    };
+  });
 };
 
 export const getJobs = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -88,6 +135,7 @@ export const getJobs = async (req: Request, res: Response, next: NextFunction): 
     const jobs = await JobMaster.find(query)
       .populate('clientId', 'name businessName clientCode pan tagId')
       .populate('workMasterId', 'workName category timeline defaultPriority')
+      .populate('clientWorkMappingId', 'mappingCode workGivenDate')
       .populate('employeeId', 'name employeeCode designation email mobile')
       .populate('assignedBy', 'name email')
       .populate('submittedBy', 'name email')
@@ -124,6 +172,7 @@ export const getJobById = async (req: Request, res: Response, next: NextFunction
     const job = await JobMaster.findOne({ _id: id, organizationId })
       .populate('clientId', 'name businessName clientCode pan tagId')
       .populate('workMasterId', 'workName category timeline defaultPriority')
+      .populate('clientWorkMappingId', 'mappingCode workGivenDate')
       .populate('employeeId', 'name employeeCode designation email mobile')
       .populate('assignedBy', 'name email')
       .populate('submittedBy', 'name email')
@@ -526,24 +575,32 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
       return;
     }
 
-    if (!existing.employeeId) {
+    const currentEmployeeIds: string[] = Array.isArray(existing.employeeIds) && existing.employeeIds.length > 0
+      ? existing.employeeIds.map(String)
+      : existing.employeeId
+      ? [String(existing.employeeId)]
+      : [];
+
+    const sourceEmployeeId = validated.fromEmployeeId || existing.employeeId || currentEmployeeIds[0];
+
+    if (!sourceEmployeeId) {
       res.status(400).json({
         success: false,
-        message: 'Please assign an employee to this job before starting it.',
+        message: 'No employee is currently assigned to transfer from.',
       });
       return;
     }
 
-    if (existing.employeeId === validated.toEmployeeId) {
+    if (String(sourceEmployeeId) === String(validated.toEmployeeId)) {
       res.status(400).json({
         success: false,
-        message: 'Please select a different employee to switch the job to.',
+        message: 'Please select a different employee to transfer the job to.',
       });
       return;
     }
 
     const [fromEmployee, toEmployee] = await Promise.all([
-      Employee.findOne({ _id: existing.employeeId, organizationId }),
+      Employee.findOne({ _id: sourceEmployeeId, organizationId }),
       Employee.findOne({ _id: validated.toEmployeeId, organizationId }),
     ]);
 
@@ -552,12 +609,20 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
       return;
     }
 
+    const nextEmployeeIds = Array.from(
+      new Set(
+        currentEmployeeIds
+          .map((eid) => (String(eid) === String(sourceEmployeeId) ? String(toEmployee._id) : String(eid)))
+          .concat(currentEmployeeIds.includes(String(sourceEmployeeId)) ? [] : [String(toEmployee._id)])
+      )
+    );
+
     const switchedAt = validated.switchedAt ? new Date(validated.switchedAt) : new Date();
 
     const switchLog = await JobSwitchLog.create({
       organizationId,
       jobId: existing._id,
-      fromEmployeeId: existing.employeeId,
+      fromEmployeeId: sourceEmployeeId,
       toEmployeeId: toEmployee._id,
       switchedBy: req.user!.userId,
       switchedAt,
@@ -567,7 +632,8 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
     const updated = await JobMaster.findOneAndUpdate(
       { _id: id, organizationId },
       {
-        employeeId: toEmployee._id,
+        employeeId: String(existing.employeeId) === String(sourceEmployeeId) ? toEmployee._id : existing.employeeId || toEmployee._id,
+        employeeIds: nextEmployeeIds,
         isWorkPushed: false,
         workPushReason: null,
         status: existing.status === 'Paused' ? 'Assigned' : existing.status,
@@ -579,7 +645,7 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
       organizationId,
       actorId: req.user!.userId,
       actorName: req.user!.name,
-      action: `Switched Job ${existing.jobCode} from ${fromEmployee?.name || 'Previous Employee'} to ${toEmployee.name} (Reason: ${validated.reason})`,
+      action: `Transferred Job ${existing.jobCode} from ${fromEmployee?.name || 'Previous Employee'} to ${toEmployee.name} (Reason: ${validated.reason})`,
       entityType: 'JobMaster',
       entityId: existing._id.toString(),
       icon: 'repeat',
@@ -591,8 +657,8 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
         organizationId,
         userId: toEmployee.userId,
         type: 'info',
-        title: 'Job Switched to You',
-        message: `Job ${existing.jobCode} has been reassigned to you. Reason: ${validated.reason}`,
+        title: 'Job Transferred to You',
+        message: `Job ${existing.jobCode} has been transferred to you from ${fromEmployee?.name || 'another employee'}. Reason: ${validated.reason}`,
         relatedEntity: {
           entityType: 'job',
           entityId: existing._id.toString(),
@@ -602,7 +668,7 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
 
     res.json({
       success: true,
-      message: `Job switched to ${toEmployee.name}`,
+      message: `Job transferred from ${fromEmployee?.name || 'previous employee'} to ${toEmployee.name}`,
       data: {
         job: updated,
         switchLog,
@@ -675,6 +741,183 @@ export const assignEmployeeToJob = async (req: Request, res: Response, next: Nex
     res.json({
       success: true,
       message: `Job assigned to ${employee.name}`,
+      data: updated,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createJobFromMapping = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const organizationId = req.user!.organizationId;
+    const validated = jobFromMappingSchema.parse(req.body);
+    const uniqueEmpIds = Array.from(new Set(validated.employeeIds));
+
+    const [mapping, employees, allJobs] = await Promise.all([
+      ClientWorkMapping.findOne({ _id: validated.clientWorkMappingId, organizationId }),
+      Employee.find({ organizationId, _id: { $in: uniqueEmpIds } }),
+      JobMaster.find({ organizationId }).select('jobCode'),
+    ]);
+
+    if (!mapping) {
+      res.status(404).json({ success: false, message: 'Client Work Mapping not found' });
+      return;
+    }
+    if (employees.length !== uniqueEmpIds.length) {
+      res.status(400).json({ success: false, message: 'One or more selected employees not found' });
+      return;
+    }
+
+    const workIds: string[] = Array.isArray(mapping.workMasterIds)
+      ? mapping.workMasterIds.map(String)
+      : [];
+    if (workIds.length === 0) {
+      res.status(400).json({ success: false, message: 'Selected mapping has no works' });
+      return;
+    }
+
+    const client = await Client.findOne({ _id: mapping.clientId, organizationId });
+    if (!client) {
+      res.status(404).json({ success: false, message: 'Client not found' });
+      return;
+    }
+
+    const year = new Date().getFullYear();
+    const prefix = `JOB-${year}-`;
+    let maxSeq = 0;
+    for (const j of allJobs) {
+      if (typeof j.jobCode === 'string' && j.jobCode.startsWith(prefix)) {
+        const num = parseInt(j.jobCode.slice(prefix.length), 10);
+        if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+      }
+    }
+    const jobCode = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
+    const isAssigned = Boolean(validated.isAssigned);
+
+    const job = await JobMaster.create({
+      organizationId,
+      jobCode,
+      clientId: client._id,
+      companyName: mapping.companyName || client.businessName || client.name,
+      workMasterId: workIds[0],
+      workMasterIds: workIds,
+      clientWorkMappingId: mapping._id,
+      employeeId: uniqueEmpIds[0],
+      employeeIds: uniqueEmpIds,
+      period: mapping.period || null,
+      assignedBy: req.user!.userId,
+      assignedAt: new Date(),
+      dueDate: validated.dueDate ? new Date(validated.dueDate) : null,
+      priority: validated.priority || 'Medium',
+      status: isAssigned ? 'Assigned' : 'Unassigned',
+      remarks: validated.remarks || mapping.notes || null,
+      isWorkPushed: false,
+    });
+
+    await ActivityLog.create({
+      organizationId,
+      actorId: req.user!.userId,
+      actorName: req.user!.name,
+      action: `Created Job ${jobCode} from ${mapping.mappingCode} (${isAssigned ? 'Assigned' : 'Unassigned'})`,
+      entityType: 'JobMaster',
+      entityId: job._id.toString(),
+      icon: 'briefcase',
+      color: isAssigned ? 'blue' : 'amber',
+    });
+
+    if (isAssigned) {
+      for (const emp of employees) {
+        if (emp.userId) {
+          await Notification.create({
+            organizationId,
+            userId: emp.userId,
+            type: 'info',
+            title: 'New Job Assigned',
+            message: `Job ${jobCode} for ${client.businessName || client.name} has been assigned to you.`,
+            relatedEntity: { entityType: 'job', entityId: job._id.toString() },
+          });
+        }
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: isAssigned
+        ? `Job ${jobCode} created and assigned to ${employees.length} employee(s)!`
+        : `Job ${jobCode} saved as Unassigned. Turn ON the toggle to assign to employees.`,
+      data: job,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const toggleJobAssignStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const assign = Boolean(req.body?.isAssigned);
+
+    const existing = await JobMaster.findOne({ _id: id, organizationId });
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Job not found' });
+      return;
+    }
+
+    const empIds: string[] =
+      Array.isArray(existing.employeeIds) && existing.employeeIds.length > 0
+        ? existing.employeeIds.map(String)
+        : existing.employeeId
+        ? [String(existing.employeeId)]
+        : [];
+
+    if (assign && empIds.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Select at least one employee before assigning this job.',
+      });
+      return;
+    }
+
+    const updated = await JobMaster.findOneAndUpdate(
+      { _id: id, organizationId },
+      {
+        status: assign ? 'Assigned' : 'Unassigned',
+        assignedAt: assign ? new Date() : existing.assignedAt,
+      },
+      { new: true }
+    );
+
+    if (assign && empIds.length > 0) {
+      const employees = await Employee.find({ organizationId, _id: { $in: empIds } });
+      for (const emp of employees) {
+        if (emp.userId) {
+          await Notification.create({
+            organizationId,
+            userId: emp.userId,
+            type: 'info',
+            title: 'Job Assigned to You',
+            message: `Job ${existing.jobCode} has been assigned to you.`,
+            relatedEntity: { entityType: 'job', entityId: existing._id.toString() },
+          });
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      message: assign
+        ? `Job ${existing.jobCode} is now Assigned & visible in Employee Master.`
+        : `Job ${existing.jobCode} set to Unassigned (hidden from Employee Master).`,
       data: updated,
     });
   } catch (error) {

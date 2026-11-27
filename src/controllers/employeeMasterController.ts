@@ -59,7 +59,7 @@ export const getEmployees = async (req: Request, res: Response, next: NextFuncti
           }),
           JobMaster.find({
             organizationId,
-            employeeId: { $in: employeeIds },
+            status: { $ne: 'Unassigned' },
           }),
         ])
       : [[], []];
@@ -85,8 +85,23 @@ export const getEmployees = async (req: Request, res: Response, next: NextFuncti
     assignmentStats.forEach((assignment: any) => {
       recordStat(String(assignment.employeeId), assignment.clientId, assignment.status);
     });
+    const employeeIdSet = new Set(employeeIds.map(String));
     jobStats.forEach((job: any) => {
-      recordStat(String(job.employeeId), job.clientId, job.status);
+      const targetIds = new Set<string>();
+      if (job.employeeId) targetIds.add(String(job.employeeId));
+      if (Array.isArray(job.employeeIds)) {
+        job.employeeIds.forEach((eid: any) => eid && targetIds.add(String(eid)));
+      }
+      const worksCountForJob =
+        Array.isArray(job.workMasterIds) && job.workMasterIds.length > 0
+          ? job.workMasterIds.length
+          : 1;
+      targetIds.forEach((eid) => {
+        if (!employeeIdSet.has(eid)) return;
+        for (let i = 0; i < worksCountForJob; i += 1) {
+          recordStat(eid, job.clientId, job.status);
+        }
+      });
     });
 
     const employeesWithStats = employees.map((emp: any) => {
@@ -260,19 +275,59 @@ export const getEmployeeAssignedWorks = async (req: Request, res: Response, next
         .sort({ dueDate: 1 }),
       JobMaster.find({
         organizationId,
-        employeeId: id,
+        status: { $ne: 'Unassigned' },
       })
         .populate('clientId', 'name businessName pan clientCode mobile email')
         .populate('workMasterId', 'workName category timeline defaultPriority')
         .sort({ assignedAt: -1 }),
     ]);
 
-    const normalizedJobs = jobs.map((j: any) => ({
-      ...j,
-      workCode: '-',
-      dueDate: j.dueDate || j.assignedAt,
-      isJob: true,
-    }));
+    const assignedJobs = jobs.filter((j: any) => {
+      if (String(j.employeeId) === String(id)) return true;
+      return Array.isArray(j.employeeIds) && j.employeeIds.map(String).includes(String(id));
+    });
+
+    const extraWorkIds = Array.from(
+      new Set(
+        assignedJobs.flatMap((j: any) =>
+          Array.isArray(j.workMasterIds) ? j.workMasterIds.map(String) : []
+        )
+      )
+    );
+    const extraWorks =
+      extraWorkIds.length > 0
+        ? await WorkMaster.find({ organizationId, _id: { $in: extraWorkIds } })
+        : [];
+    const extraWorkMap = new Map<string, any>(extraWorks.map((w: any) => [String(w._id), w]));
+
+    const normalizedJobs = assignedJobs.flatMap((j: any) => {
+      const workIdsList: string[] =
+        Array.isArray(j.workMasterIds) && j.workMasterIds.length > 0
+          ? j.workMasterIds.map(String)
+          : j.workMasterId
+          ? [String(j.workMasterId._id || j.workMasterId)]
+          : [];
+
+      if (workIdsList.length <= 1) {
+        return [
+          {
+            ...j,
+            workCode: j.jobCode || '-',
+            dueDate: j.dueDate || j.assignedAt,
+            isJob: true,
+          },
+        ];
+      }
+
+      return workIdsList.map((wid) => ({
+        ...j,
+        _id: `${j._id}-${wid}`,
+        workMasterId: extraWorkMap.get(wid) || j.workMasterId,
+        workCode: j.jobCode || '-',
+        dueDate: j.dueDate || j.assignedAt,
+        isJob: true,
+      }));
+    });
 
     const works = [...normalizedJobs, ...workAssignments];
 

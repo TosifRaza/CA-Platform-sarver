@@ -484,9 +484,11 @@ model JobMaster {
   jobCode             String    @db.VarChar(64)
   clientId            String    @db.VarChar(191)
   companyName         String?   @db.VarChar(191)
-  workMasterId        String    @db.VarChar(191)
+  workMasterId        String?   @db.VarChar(191)
+  workMasterIds       Json?
   clientWorkMappingId String?   @db.VarChar(191)
   employeeId          String?   @db.VarChar(191)
+  employeeIds         Json?
   period              String?   @db.VarChar(64)
   assignedBy          String?   @db.VarChar(191)
   assignedAt          DateTime  @default(now())
@@ -529,8 +531,11 @@ model ClientWorkMapping {
   workMasterIds   Json
   period          String?  @db.VarChar(64)
   financialYearId String?  @db.VarChar(191)
-  notes           String?  @db.Text
-  status          String   @default("Mapped") @db.VarChar(32)
+  notes                String?   @db.Text
+  workGivenDate        DateTime?
+  requestedDocuments   Json?
+  documentRequestSentAt DateTime?
+  status               String    @default("Mapped") @db.VarChar(32)
   createdBy       String?  @db.VarChar(191)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

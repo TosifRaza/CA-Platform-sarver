@@ -172,6 +172,7 @@ export const createClientWorkMapping = async (
       workMasterIds: uniqueWorkIds,
       period: validated.period?.trim() || null,
       financialYearId: validated.financialYearId || null,
+      workGivenDate: validated.workGivenDate ? new Date(validated.workGivenDate) : new Date(),
       notes: validated.notes?.trim() || null,
       status: 'Mapped',
       createdBy: req.user!.userId,
@@ -250,6 +251,7 @@ export const updateClientWorkMapping = async (
         workMasterIds: uniqueWorkIds,
         period: validated.period?.trim() || null,
         financialYearId: validated.financialYearId || null,
+        workGivenDate: validated.workGivenDate ? new Date(validated.workGivenDate) : existing.workGivenDate,
         notes: validated.notes?.trim() || null,
       },
       { new: true }
@@ -412,6 +414,86 @@ export const convertMappingToJobs = async (
       data: {
         createdCount: createdJobs.length,
         jobs: createdJobs,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const saveAndRequestDocuments = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const documents: string[] = Array.isArray(req.body?.documents)
+      ? Array.from(new Set(req.body.documents.map((d: any) => String(d).trim()).filter(Boolean)))
+      : [];
+    const customMessage = typeof req.body?.customMessage === 'string' ? req.body.customMessage.trim() : '';
+
+    if (documents.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Please select at least one document to request from the client.',
+      });
+      return;
+    }
+
+    const mapping = await ClientWorkMapping.findOne({ _id: id, organizationId });
+    if (!mapping) {
+      res.status(404).json({ success: false, message: 'Client Work Mapping not found' });
+      return;
+    }
+
+    const client = await Client.findOne({ _id: mapping.clientId, organizationId });
+    if (!client) {
+      res.status(404).json({ success: false, message: 'Client not found' });
+      return;
+    }
+
+    const sentAt = new Date();
+    await ClientWorkMapping.findOneAndUpdate(
+      { _id: id, organizationId },
+      {
+        requestedDocuments: documents,
+        documentRequestSentAt: sentAt,
+      },
+      { new: true }
+    );
+
+    const emailPreview = {
+      to: client.email || null,
+      clientName: client.name,
+      subject: `Documents Required for ${mapping.companyName || client.name} (${mapping.mappingCode})`,
+      documents,
+      customMessage,
+      sentAt,
+      status: 'queued_for_email_api',
+    };
+
+    await ActivityLog.create({
+      organizationId,
+      actorId: req.user!.userId,
+      actorName: req.user!.name,
+      action: `Saved ${documents.length} required document(s) & prepared email request for ${client.name} (${mapping.mappingCode})`,
+      entityType: 'ClientWorkMapping',
+      entityId: mapping._id.toString(),
+      icon: 'mail',
+      color: 'blue',
+    });
+
+    res.json({
+      success: true,
+      message: client.email
+        ? `Saved! Document request email prepared for ${client.email}.`
+        : `Saved ${documents.length} document(s)! (Add client email in Client Master to send via Email API later.)`,
+      data: {
+        requestedDocuments: documents,
+        documentRequestSentAt: sentAt,
+        emailPreview,
       },
     });
   } catch (error) {
