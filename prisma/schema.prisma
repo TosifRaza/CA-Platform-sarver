@@ -479,42 +479,67 @@ model TaxFiling {
 }
 
 model JobMaster {
-  id                String    @id @default(cuid()) @db.VarChar(191)
-  organizationId    String    @db.VarChar(191)
-  jobCode           String    @db.VarChar(64)
-  clientId          String    @db.VarChar(191)
-  workMasterId      String    @db.VarChar(191)
-  employeeId        String    @db.VarChar(191)
-  period            String?   @db.VarChar(64)
-  assignedBy        String?   @db.VarChar(191)
-  assignedAt        DateTime  @default(now())
-  dueDate           DateTime?
-  priority          String    @default("Medium") @db.VarChar(32)
-  status            String    @default("Assigned") @db.VarChar(64)
-  completedAt       DateTime?
-  submittedAt       DateTime?
-  submittedBy       String?   @db.VarChar(191)
-  submissionRemarks String?   @db.Text
-  reviewedBy        String?   @db.VarChar(191)
-  reviewedAt        DateTime?
-  reviewRemarks     String?   @db.Text
-  isWorkPushed      Boolean   @default(false)
-  workPushReason    String?   @db.Text
-  workPushedAt      DateTime?
-  workPushedBy      String?   @db.VarChar(191)
-  remarks           String?   @db.Text
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                  String    @id @default(cuid()) @db.VarChar(191)
+  organizationId      String    @db.VarChar(191)
+  jobCode             String    @db.VarChar(64)
+  clientId            String    @db.VarChar(191)
+  companyName         String?   @db.VarChar(191)
+  workMasterId        String    @db.VarChar(191)
+  clientWorkMappingId String?   @db.VarChar(191)
+  employeeId          String?   @db.VarChar(191)
+  period              String?   @db.VarChar(64)
+  assignedBy          String?   @db.VarChar(191)
+  assignedAt          DateTime  @default(now())
+  dueDate             DateTime?
+  priority            String    @default("Medium") @db.VarChar(32)
+  status              String    @default("Assigned") @db.VarChar(64)
+  completedAt         DateTime?
+  submittedAt         DateTime?
+  submittedBy         String?   @db.VarChar(191)
+  submissionRemarks   String?   @db.Text
+  reviewedBy          String?   @db.VarChar(191)
+  reviewedAt          DateTime?
+  reviewRemarks       String?   @db.Text
+  isWorkPushed        Boolean   @default(false)
+  workPushReason      String?   @db.Text
+  workPushedAt        DateTime?
+  workPushedBy        String?   @db.VarChar(191)
+  remarks             String?   @db.Text
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@unique([organizationId, jobCode])
   @@index([organizationId])
   @@index([clientId])
   @@index([workMasterId])
+  @@index([clientWorkMappingId])
   @@index([employeeId])
   @@index([period])
   @@index([status])
   @@index([isWorkPushed])
   @@map("job_masters")
+}
+
+model ClientWorkMapping {
+  id              String   @id @default(cuid()) @db.VarChar(191)
+  organizationId  String   @db.VarChar(191)
+  mappingCode     String   @db.VarChar(64)
+  clientId        String   @db.VarChar(191)
+  companyName     String?  @db.VarChar(191)
+  workMasterIds   Json
+  period          String?  @db.VarChar(64)
+  financialYearId String?  @db.VarChar(191)
+  notes           String?  @db.Text
+  status          String   @default("Mapped") @db.VarChar(32)
+  createdBy       String?  @db.VarChar(191)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([organizationId, mappingCode])
+  @@index([organizationId])
+  @@index([clientId])
+  @@index([status])
+  @@map("client_work_mappings")
 }
 
 model JobSwitchLog {

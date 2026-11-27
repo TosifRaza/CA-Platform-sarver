@@ -14,6 +14,7 @@ import {
   jobReviewAcceptSchema,
   jobWorkPushSchema,
   jobSwitchEmployeeSchema,
+  jobAssignEmployeeSchema,
 } from '../validators/index.js';
 
 const attachSwitchHistory = async (organizationId: string, jobs: any[]) => {
@@ -302,6 +303,14 @@ export const startJob = async (req: Request, res: Response, next: NextFunction):
       return;
     }
 
+    if (!existing.employeeId) {
+      res.status(400).json({
+        success: false,
+        message: 'Please assign an employee to this job before starting it.',
+      });
+      return;
+    }
+
     const updated = await JobMaster.findOneAndUpdate(
       { _id: id, organizationId },
       {
@@ -330,6 +339,14 @@ export const submitJobCompletion = async (req: Request, res: Response, next: Nex
     const existing = await JobMaster.findOne({ _id: id, organizationId });
     if (!existing) {
       res.status(404).json({ success: false, message: 'Job not found' });
+      return;
+    }
+
+    if (!existing.employeeId) {
+      res.status(400).json({
+        success: false,
+        message: 'Please assign an employee to this job before starting it.',
+      });
       return;
     }
 
@@ -383,6 +400,14 @@ export const reviewAndAcceptJob = async (req: Request, res: Response, next: Next
       return;
     }
 
+    if (!existing.employeeId) {
+      res.status(400).json({
+        success: false,
+        message: 'Please assign an employee to this job before starting it.',
+      });
+      return;
+    }
+
     const now = new Date();
     const reviewedAt = validated.reviewedAt ? new Date(validated.reviewedAt) : now;
 
@@ -430,6 +455,14 @@ export const toggleWorkPushFlag = async (req: Request, res: Response, next: Next
     const existing = await JobMaster.findOne({ _id: id, organizationId });
     if (!existing) {
       res.status(404).json({ success: false, message: 'Job not found' });
+      return;
+    }
+
+    if (!existing.employeeId) {
+      res.status(400).json({
+        success: false,
+        message: 'Please assign an employee to this job before starting it.',
+      });
       return;
     }
 
@@ -490,6 +523,14 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
     const existing = await JobMaster.findOne({ _id: id, organizationId });
     if (!existing) {
       res.status(404).json({ success: false, message: 'Job not found' });
+      return;
+    }
+
+    if (!existing.employeeId) {
+      res.status(400).json({
+        success: false,
+        message: 'Please assign an employee to this job before starting it.',
+      });
       return;
     }
 
@@ -566,6 +607,75 @@ export const switchJobEmployee = async (req: Request, res: Response, next: NextF
         job: updated,
         switchLog,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const assignEmployeeToJob = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const organizationId = req.user!.organizationId;
+    const validated = jobAssignEmployeeSchema.parse(req.body);
+
+    const [existing, employee] = await Promise.all([
+      JobMaster.findOne({ _id: id, organizationId }),
+      Employee.findOne({ _id: validated.employeeId, organizationId }),
+    ]);
+
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Job not found' });
+      return;
+    }
+    if (!employee) {
+      res.status(404).json({ success: false, message: 'Employee not found' });
+      return;
+    }
+
+    const updated = await JobMaster.findOneAndUpdate(
+      { _id: id, organizationId },
+      {
+        employeeId: employee._id,
+        assignedBy: req.user!.userId,
+        assignedAt: new Date(),
+        dueDate: validated.dueDate ? new Date(validated.dueDate) : existing.dueDate,
+        priority: validated.priority || existing.priority || 'Medium',
+        remarks: validated.remarks !== undefined ? validated.remarks : existing.remarks,
+        status: existing.status === 'Unassigned' ? 'Assigned' : existing.status,
+      },
+      { new: true }
+    );
+
+    await ActivityLog.create({
+      organizationId,
+      actorId: req.user!.userId,
+      actorName: req.user!.name,
+      action: `Job ${existing.jobCode} handed over to ${employee.name}`,
+      entityType: 'JobMaster',
+      entityId: existing._id.toString(),
+      icon: 'user-check',
+      color: 'blue',
+    });
+
+    if (employee.userId) {
+      await Notification.create({
+        organizationId,
+        userId: employee.userId,
+        type: 'info',
+        title: 'New Job Assigned',
+        message: `Job ${existing.jobCode} has been assigned to you.`,
+        relatedEntity: {
+          entityType: 'job',
+          entityId: existing._id.toString(),
+        },
+      });
+    }
+
+    res.json({
+      success: true,
+      message: `Job assigned to ${employee.name}`,
+      data: updated,
     });
   } catch (error) {
     next(error);

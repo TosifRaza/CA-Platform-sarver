@@ -76,11 +76,12 @@ export const getWorkMasters = async (req: Request, res: Response, next: NextFunc
         ])
       : [[], []];
     const assignments = [...workAssignments, ...jobs];
-    const employeeIds = [...new Set(assignments.map((assignment: any) => assignment.employeeId))];
+    const employeeIds = [...new Set(assignments.map((assignment: any) => assignment.employeeId).filter(Boolean))];
     const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }) : [];
     const employeeById = new Map<string, any>(employees.map((employee: any) => [employee._id, employee]));
     const assignmentGroups = new Map<string, { workMasterId: string; employeeId: string; count: number; clients: Set<string> }>();
     assignments.forEach((assignment: any) => {
+      if (!assignment.employeeId) return;
       const key = `${assignment.workMasterId}:${assignment.employeeId}`;
       const group = assignmentGroups.get(key) || {
         workMasterId: String(assignment.workMasterId),

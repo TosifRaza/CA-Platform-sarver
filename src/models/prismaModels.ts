@@ -20,6 +20,7 @@ const delegates: Record<string, any> = {
   WorkAssignment: prisma.workAssignment,
   JobMaster: prisma.jobMaster,
   JobSwitchLog: prisma.jobSwitchLog,
+  ClientWorkMapping: prisma.clientWorkMapping,
   DocumentCategory: prisma.documentCategory,
   Document: prisma.document,
   Payment: prisma.payment,
@@ -42,11 +43,17 @@ const relationTargets: Record<string, Record<string, string>> = {
   JobMaster: {
     clientId: 'Client',
     workMasterId: 'WorkMaster',
+    clientWorkMappingId: 'ClientWorkMapping',
     employeeId: 'Employee',
     assignedBy: 'User',
     submittedBy: 'User',
     reviewedBy: 'User',
     workPushedBy: 'User',
+  },
+  ClientWorkMapping: {
+    clientId: 'Client',
+    financialYearId: 'FinancialYear',
+    createdBy: 'User',
   },
   JobSwitchLog: {
     jobId: 'JobMaster',
@@ -74,6 +81,7 @@ const jsonArrayDefaults: Record<string, string[]> = {
   TaxMaster: ['applicableClientTypes', 'filingSchedule'],
   WorkMaster: ['defaultChecklist', 'defaultDocuments', 'defaultDocumentFiles'],
   WorkAssignment: ['checklist'],
+  ClientWorkMapping: ['workMasterIds'],
   DocumentCategory: ['allowedTypes'],
   TaxFiling: ['extensionHistory', 'documentIds', 'reminderDays'],
 };
@@ -98,6 +106,7 @@ const dateFields: Record<string, string[]> = {
   WorkAssignment: ['startDate', 'dueDate', 'completedAt', 'filedAt', 'createdAt', 'updatedAt'],
   JobMaster: ['assignedAt', 'dueDate', 'completedAt', 'submittedAt', 'reviewedAt', 'workPushedAt', 'createdAt', 'updatedAt'],
   JobSwitchLog: ['switchedAt', 'createdAt'],
+  ClientWorkMapping: ['createdAt', 'updatedAt'],
   DocumentCategory: ['createdAt', 'updatedAt'],
   Document: ['createdAt', 'updatedAt'],
   Payment: ['paymentDate', 'createdAt', 'updatedAt'],
@@ -155,13 +164,15 @@ const convertWhere = (filter: Record<string, any> = {}): Record<string, any> => 
   return where;
 };
 
-const cleanData = (modelName: string, input: any): Record<string, any> => {
+const cleanData = (modelName: string, input: any, isUpdate = false): Record<string, any> => {
   const source = input?.$set ? { ...input.$set } : { ...(input || {}) };
   delete source._id;
   delete source.__v;
   if (source.id === undefined) delete source.id;
-  for (const key of jsonArrayDefaults[modelName] || []) {
-    if (source[key] === undefined) source[key] = [];
+  if (!isUpdate) {
+    for (const key of jsonArrayDefaults[modelName] || []) {
+      if (source[key] === undefined) source[key] = [];
+    }
   }
 
   if (modelName === 'TaxMaster') {
@@ -320,7 +331,7 @@ class PrismaQuery implements PromiseLike<any> {
       if (!existing) return null;
       const updated = await delegate.update({
         where: { id: existing.id },
-        data: cleanData(this.modelName, this.updateData),
+        data: cleanData(this.modelName, this.updateData, true),
       });
       const [populated] = await this.applyPopulate([updated]);
       return this.applyProjection(decorate(this.modelName, populated), projection.exclude);
@@ -381,7 +392,7 @@ export const createPrismaModel = (modelName: string) => ({
   },
   insertMany: async (data: any[]) => Promise.all(data.map((item) => createPrismaModel(modelName).create(item))),
   updateMany: (filter: Record<string, any>, update: Record<string, any>) =>
-    delegates[modelName].updateMany({ where: convertWhere(filter), data: cleanData(modelName, update) }),
+    delegates[modelName].updateMany({ where: convertWhere(filter), data: cleanData(modelName, update, true) }),
   deleteMany: (filter: Record<string, any> = {}) => delegates[modelName].deleteMany({ where: convertWhere(filter) }),
   deleteOne: async (filter: Record<string, any> = {}) => {
     const existing = await delegates[modelName].findFirst({ where: convertWhere(filter) });
@@ -407,6 +418,7 @@ export const WorkMaster = createPrismaModel('WorkMaster') as any;
 export const WorkAssignment = createPrismaModel('WorkAssignment') as any;
 export const JobMaster = createPrismaModel('JobMaster') as any;
 export const JobSwitchLog = createPrismaModel('JobSwitchLog') as any;
+export const ClientWorkMapping = createPrismaModel('ClientWorkMapping') as any;
 export const DocumentCategory = createPrismaModel('DocumentCategory') as any;
 export const DocumentModel = createPrismaModel('Document') as any;
 export const Payment = createPrismaModel('Payment') as any;

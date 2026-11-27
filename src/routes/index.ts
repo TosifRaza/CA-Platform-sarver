@@ -12,6 +12,7 @@ import * as clientCtrl from '../controllers/clientMasterController.js';
 import * as workAssignCtrl from '../controllers/workAssignmentController.js';
 import * as tagCtrl from '../controllers/tagMasterController.js';
 import * as jobCtrl from '../controllers/jobMasterController.js';
+import * as clientWorkMapCtrl from '../controllers/clientWorkMappingController.js';
 import * as empCtrl from '../controllers/employeeMasterController.js';
 import * as mastersCtrl from '../controllers/mastersController.js';
 import * as docCtrl from '../controllers/documentController.js';
@@ -88,10 +89,18 @@ router.put('/work-assignments/:id', authenticate, workAssignCtrl.updateWorkAssig
 router.patch('/work-assignments/:id/status', authenticate, workAssignCtrl.updateWorkStatus);
 router.delete('/work-assignments/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), workAssignCtrl.deleteWorkAssignment);
 
+// --- Client Work Mapping Routes ---
+router.get('/client-work-mappings', authenticate, clientWorkMapCtrl.getClientWorkMappings);
+router.post('/client-work-mappings', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.createClientWorkMapping);
+router.put('/client-work-mappings/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.updateClientWorkMapping);
+router.delete('/client-work-mappings/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), clientWorkMapCtrl.deleteClientWorkMapping);
+router.post('/client-work-mappings/:id/convert-to-jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.convertMappingToJobs);
+
 // --- Job Master Routes ---
 router.get('/jobs', authenticate, jobCtrl.getJobs);
 router.get('/jobs/:id', authenticate, jobCtrl.getJobById);
 router.post('/jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJob);
+router.patch('/jobs/:id/assign-employee', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.assignEmployeeToJob);
 router.patch('/jobs/:id/start', authenticate, jobCtrl.startJob);
 router.patch('/jobs/:id/submit-completion', authenticate, jobCtrl.submitJobCompletion);
 router.patch('/jobs/:id/review-accept', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.reviewAndAcceptJob);

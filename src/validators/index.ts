@@ -573,3 +573,19 @@ export const jobSwitchEmployeeSchema = z.object({
   reason: z.string().trim().min(3, 'Switch reason is required'),
   switchedAt: z.string().optional(),
 });
+
+export const jobAssignEmployeeSchema = z.object({
+  employeeId: z.string().min(1, 'Employee is required'),
+  dueDate: z.string().optional().nullable(),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).optional(),
+  remarks: z.string().optional().nullable(),
+});
+
+export const clientWorkMappingSchema = z.object({
+  clientId: z.string().min(1, 'Client is required'),
+  companyName: z.string().trim().optional().nullable(),
+  workMasterIds: z.array(z.string().min(1)).min(1, 'Select at least one work from Work Master'),
+  period: z.string().trim().optional().nullable(),
+  financialYearId: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+});
