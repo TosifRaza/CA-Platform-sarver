@@ -346,25 +346,30 @@ model DocumentCategory {
 }
 
 model Document {
-  id             String    @id @default(cuid()) @db.VarChar(191)
-  organizationId String    @db.VarChar(191)
-  clientId       String?   @db.VarChar(191)
-  workAssignmentId String? @db.VarChar(191)
-  categoryId     String?   @db.VarChar(191)
-  filename       String    @db.VarChar(191)
-  originalName   String    @db.VarChar(191)
-  storagePath    String    @db.VarChar(1024)
-  mimeType       String    @db.VarChar(191)
-  fileSize       Int
-  uploadedBy     String?   @db.VarChar(191)
-  description    String?   @db.Text
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                  String    @id @default(cuid()) @db.VarChar(191)
+  organizationId      String    @db.VarChar(191)
+  clientId            String?   @db.VarChar(191)
+  workAssignmentId    String?   @db.VarChar(191)
+  categoryId          String?   @db.VarChar(191)
+  documentName        String?   @db.VarChar(191)
+  availabilityStatus  String    @default("Available") @db.VarChar(32)
+  internalCheckStatus String?   @db.VarChar(64)
+  emailRequestedAt    DateTime?
+  filename            String?   @db.VarChar(191)
+  originalName        String?   @db.VarChar(191)
+  storagePath         String?   @db.VarChar(1024)
+  mimeType            String?   @db.VarChar(191)
+  fileSize            Int       @default(0)
+  uploadedBy          String?   @db.VarChar(191)
+  description         String?   @db.Text
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@index([organizationId])
   @@index([clientId])
   @@index([workAssignmentId])
   @@index([categoryId])
+  @@index([availabilityStatus])
   @@map("documents")
 }
 
@@ -482,13 +487,16 @@ model JobMaster {
   id                  String    @id @default(cuid()) @db.VarChar(191)
   organizationId      String    @db.VarChar(191)
   jobCode             String    @db.VarChar(64)
-  clientId            String    @db.VarChar(191)
+  jobType             String    @default("Client Work") @db.VarChar(32)
+  jobTitle            String?   @db.VarChar(191)
+  clientId            String?   @db.VarChar(191)
   companyName         String?   @db.VarChar(191)
   workMasterId        String?   @db.VarChar(191)
   workMasterIds       Json?
   clientWorkMappingId String?   @db.VarChar(191)
   employeeId          String?   @db.VarChar(191)
   employeeIds         Json?
+  selectedEmployeeIds Json?
   period              String?   @db.VarChar(64)
   assignedBy          String?   @db.VarChar(191)
   assignedAt          DateTime  @default(now())
@@ -548,19 +556,113 @@ model ClientWorkMapping {
 }
 
 model JobSwitchLog {
-  id             String   @id @default(cuid()) @db.VarChar(191)
-  organizationId String   @db.VarChar(191)
-  jobId          String   @db.VarChar(191)
-  fromEmployeeId String   @db.VarChar(191)
-  toEmployeeId   String   @db.VarChar(191)
-  switchedBy     String?  @db.VarChar(191)
-  switchedAt     DateTime @default(now())
-  reason         String   @db.Text
-  createdAt      DateTime @default(now())
+  id              String   @id @default(cuid()) @db.VarChar(191)
+  organizationId  String   @db.VarChar(191)
+  jobId           String   @db.VarChar(191)
+  fromEmployeeId  String   @db.VarChar(191)
+  toEmployeeId    String   @db.VarChar(191)
+  switchedBy      String?  @db.VarChar(191)
+  switchedAt      DateTime @default(now())
+  transferType    String   @default("Complete") @db.VarChar(32)
+  initiatedByRole String   @default("Admin") @db.VarChar(32)
+  reason          String   @db.Text
+  createdAt       DateTime @default(now())
 
   @@index([organizationId])
   @@index([jobId])
   @@index([fromEmployeeId])
   @@index([toEmployeeId])
+  @@index([transferType])
   @@map("job_switch_logs")
+}
+
+model JobEmployeeAssignment {
+  id               String    @id @default(cuid()) @db.VarChar(191)
+  organizationId   String    @db.VarChar(191)
+  jobId            String    @db.VarChar(191)
+  employeeId       String    @db.VarChar(191)
+  assignmentType   String    @default("Primary") @db.VarChar(32)
+  assignedWorkIds  Json?
+  acceptanceStatus String    @default("Pending") @db.VarChar(32)
+  workStatus       String    @default("Not Started") @db.VarChar(32)
+  assignedBy       String?   @db.VarChar(191)
+  assignedAt       DateTime  @default(now())
+  acceptedAt       DateTime?
+  rejectedAt       DateTime?
+  rejectionReason  String?   @db.Text
+  submittedAt      DateTime?
+  submissionScope  String?   @db.VarChar(32)
+  submissionRemarks String?  @db.Text
+  isActive         Boolean   @default(true)
+  removedAt        DateTime?
+  removedReason    String?   @db.Text
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([organizationId, jobId, employeeId])
+  @@index([organizationId])
+  @@index([jobId])
+  @@index([employeeId])
+  @@index([acceptanceStatus])
+  @@index([isActive])
+  @@map("job_employee_assignments")
+}
+
+model JobDailyLog {
+  id             String   @id @default(cuid()) @db.VarChar(191)
+  organizationId String   @db.VarChar(191)
+  jobId          String   @db.VarChar(191)
+  employeeId     String   @db.VarChar(191)
+  userId         String?  @db.VarChar(191)
+  logDate        String   @db.VarChar(16)
+  workStatus     String   @default("Worked") @db.VarChar(32)
+  summary        String   @db.Text
+  hoursSpent     Float?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([jobId])
+  @@index([employeeId])
+  @@index([logDate])
+  @@index([organizationId, logDate])
+  @@map("job_daily_logs")
+}
+
+model DocumentRequest {
+  id                    String    @id @default(cuid()) @db.VarChar(191)
+  organizationId        String    @db.VarChar(191)
+  jobId                 String    @db.VarChar(191)
+  clientId              String?   @db.VarChar(191)
+  documentId            String?   @db.VarChar(191)
+  documentName          String    @db.VarChar(191)
+  reason                String?   @db.Text
+  canProceedWithoutDoc  Boolean   @default(true)
+  blocksWork            Boolean   @default(false)
+  wantsClientEmail      Boolean   @default(false)
+  emailStatus           String    @default("None") @db.VarChar(32)
+  recipientEmail        String?   @db.VarChar(191)
+  emailSubject          String?   @db.VarChar(255)
+  emailBody             String?   @db.Text
+  requestedByUserId     String    @db.VarChar(191)
+  requestedByEmployeeId String?   @db.VarChar(191)
+  requestedByName       String    @db.VarChar(191)
+  reviewedByUserId      String?   @db.VarChar(191)
+  reviewedByName        String?   @db.VarChar(191)
+  reviewedAt            DateTime?
+  sentAt                DateTime?
+  adminRemarks          String?   @db.Text
+  resolvedAt            DateTime?
+  resolvedByUserId      String?   @db.VarChar(191)
+  status                String    @default("Open") @db.VarChar(32)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([organizationId])
+  @@index([jobId])
+  @@index([clientId])
+  @@index([emailStatus])
+  @@index([blocksWork])
+  @@index([status])
+  @@map("document_requests")
 }

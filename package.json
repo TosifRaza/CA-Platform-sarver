@@ -12,7 +12,7 @@
     "prisma:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
-    "db:local:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local-db.ps1",
+    "db:local:start": "node scripts/start-local-db.mjs",
     "test": "vitest run --fileParallelism=false"
   },
   "dependencies": {

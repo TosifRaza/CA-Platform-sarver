@@ -1,9 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { TaxGroup } from '../models/TaxGroup.js';
 import { TaxMaster } from '../models/TaxMaster.js';
-import { WorkMaster } from '../models/WorkMaster.js';
-import { WorkAssignment } from '../models/WorkAssignment.js';
-import { TaxFiling } from '../models/TaxFiling.js';
+import { buildTaxGroupDeleteBlocker } from '../utils/deleteDependencyHelper.js';
 import { taxGroupSchema } from '../validators/index.js';
 
 export const DEFAULT_TAX_GROUPS = [
@@ -231,35 +229,22 @@ export const deleteTaxGroup = async (req: Request, res: Response, next: NextFunc
       return;
     }
 
-    // Cascade delete: Find all linked taxes in TaxMaster
-    const linkedTaxes = await TaxMaster.find({
-      organizationId,
-      $or: [
-        { taxGroup: group.groupName },
-        { taxGroup: group.groupCode },
-      ],
-    });
-
-    const taxIds = linkedTaxes.map((t: any) => t._id);
-
-    if (taxIds.length > 0) {
-      const linkedWorks = await WorkMaster.find({ organizationId, taxId: { $in: taxIds } });
-      const linkedWorkIds = linkedWorks.map((work: any) => work._id);
-      // 1. Delete dependent Work Masters
-      if (linkedWorkIds.length) await WorkMaster.deleteMany({ organizationId, _id: { $in: linkedWorkIds } });
-      // 2. Delete dependent Work Assignments
-      if (linkedWorkIds.length) await WorkAssignment.deleteMany({ organizationId, workMasterId: { $in: linkedWorkIds } });
-      // 3. Delete dependent Tax Filings
-      await TaxFiling.deleteMany({ organizationId, taxRuleId: { $in: taxIds } });
-      // 4. Delete the Tax Rules themselves
-      await TaxMaster.deleteMany({ organizationId, _id: { $in: taxIds } });
+    // Block deletion if any Taxes / Works / Mappings / Jobs depend on this Tax Group
+    const blocker = await buildTaxGroupDeleteBlocker(organizationId, group);
+    if (blocker) {
+      res.status(409).json({
+        success: false,
+        message: blocker.message,
+        deleteOrder: blocker.deleteOrder,
+      });
+      return;
     }
 
     await TaxGroup.deleteOne({ _id: id, organizationId });
 
     res.json({
       success: true,
-      message: `Tax Group '${group.groupName}' deleted successfully along with dependent compliance taxes.`,
+      message: `Tax Group "${group.groupName}" deleted successfully.`,
     });
   } catch (error) {
     next(error);

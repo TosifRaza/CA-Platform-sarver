@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
+import bcrypt from 'bcryptjs';
 import { Employee } from '../models/Employee.js';
+import { User } from '../models/User.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
 import { JobMaster, EmployeeCategory, EmployeeGroup } from '../models/prismaModels.js';
 import { Client } from '../models/Client.js';
@@ -143,16 +145,50 @@ export const createEmployee = async (req: Request, res: Response, next: NextFunc
     const organizationId = req.user!.organizationId;
     const validated = employeeSchema.parse(req.body);
 
-    const count = await Employee.countDocuments({ organizationId });
-    const employeeCode = `EMP-${String(count + 1).padStart(4, '0')}`;
+    const existingEmps = await Employee.find({ organizationId }).select('employeeCode');
+    let maxSeq = 0;
+    for (const e of existingEmps) {
+      if (typeof e.employeeCode === 'string' && e.employeeCode.startsWith('EMP-')) {
+        const num = parseInt(e.employeeCode.slice(4), 10);
+        if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+      }
+    }
+    const employeeCode = `EMP-${String(maxSeq + 1).padStart(4, '0')}`;
 
-    const { initialAssignments, ...empFields } = validated;
+    const { initialAssignments, createPortalAccount, portalPassword, portalRole, ...empFields } = validated;
 
     const employee = await Employee.create({
       ...empFields,
+      email: empFields.email.toLowerCase(),
       employeeCode,
       organizationId,
     });
+
+    if (createPortalAccount) {
+      const normalizedEmail = empFields.email.toLowerCase();
+      const existingUser = await User.findOne({ organizationId, email: normalizedEmail });
+      if (existingUser) {
+        await Promise.all([
+          User.findByIdAndUpdate(existingUser._id, { employeeId: employee._id.toString() }),
+          Employee.findByIdAndUpdate(employee._id, { userId: existingUser._id.toString() }),
+        ]);
+        employee.userId = existingUser._id.toString();
+      } else {
+        const salt = await bcrypt.genSalt(10);
+        const passwordHash = await bcrypt.hash(portalPassword || 'Password123!', salt);
+        const createdUser = await User.create({
+          organizationId,
+          name: employee.name,
+          email: normalizedEmail,
+          passwordHash,
+          role: portalRole || 'Employee',
+          employeeId: employee._id.toString(),
+          status: 'active',
+        });
+        await Employee.findByIdAndUpdate(employee._id, { userId: createdUser._id.toString() });
+        employee.userId = createdUser._id.toString();
+      }
+    }
 
     // If initial assignments were provided in employee creation
     if (initialAssignments && Array.isArray(initialAssignments) && initialAssignments.length > 0) {
@@ -209,16 +245,59 @@ export const updateEmployee = async (req: Request, res: Response, next: NextFunc
   try {
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
+    const { createPortalAccount, portalPassword, portalRole, ...updateFields } = req.body;
+
+    if (updateFields.email) {
+      updateFields.email = String(updateFields.email).trim().toLowerCase();
+    }
 
     const employee = await Employee.findOneAndUpdate(
       { _id: id, organizationId },
-      req.body,
+      updateFields,
       { new: true, runValidators: true }
     );
 
     if (!employee) {
       res.status(404).json({ success: false, message: 'Employee not found' });
       return;
+    }
+
+    if (createPortalAccount) {
+      const normalizedEmail = String(employee.email || '').trim().toLowerCase();
+      const existingUser = employee.userId
+        ? await User.findById(employee.userId)
+        : await User.findOne({ organizationId, email: normalizedEmail });
+
+      if (existingUser) {
+        const userUpdate: Record<string, any> = {
+          employeeId: employee._id.toString(),
+          name: employee.name,
+          ...(portalRole ? { role: portalRole } : {}),
+        };
+        if (portalPassword && String(portalPassword).trim().length >= 6) {
+          const salt = await bcrypt.genSalt(10);
+          userUpdate.passwordHash = await bcrypt.hash(String(portalPassword).trim(), salt);
+        }
+        await Promise.all([
+          User.findByIdAndUpdate(existingUser._id, userUpdate),
+          Employee.findByIdAndUpdate(employee._id, { userId: existingUser._id.toString() }),
+        ]);
+        employee.userId = existingUser._id.toString();
+      } else if (normalizedEmail) {
+        const salt = await bcrypt.genSalt(10);
+        const passwordHash = await bcrypt.hash(portalPassword || 'Password123!', salt);
+        const createdUser = await User.create({
+          organizationId,
+          name: employee.name,
+          email: normalizedEmail,
+          passwordHash,
+          role: portalRole || 'Employee',
+          employeeId: employee._id.toString(),
+          status: 'active',
+        });
+        await Employee.findByIdAndUpdate(employee._id, { userId: createdUser._id.toString() });
+        employee.userId = createdUser._id.toString();
+      }
     }
 
     res.json({
@@ -236,16 +315,44 @@ export const deleteEmployee = async (req: Request, res: Response, next: NextFunc
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
 
-    const employee = await Employee.findOneAndUpdate(
+    const existing = await Employee.findOne({ _id: id, organizationId });
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Employee not found' });
+      return;
+    }
+
+    const [allJobs, activeAssignmentsCount] = await Promise.all([
+      JobMaster.find({ organizationId }),
+      WorkAssignment.countDocuments({
+        organizationId,
+        employeeId: id,
+        status: { $nin: ['Completed', 'Filed', 'Cancelled'] },
+      }),
+    ]);
+
+    const linkedJobs = (allJobs as any[]).filter((j) => {
+      if (j.employeeId && String(j.employeeId) === String(id)) return true;
+      if (Array.isArray(j.employeeIds) && j.employeeIds.map(String).includes(String(id))) return true;
+      if (Array.isArray(j.selectedEmployeeIds) && j.selectedEmployeeIds.map(String).includes(String(id))) return true;
+      return false;
+    });
+
+    if (linkedJobs.length > 0 || activeAssignmentsCount > 0) {
+      const reasons: string[] = [];
+      if (linkedJobs.length > 0) reasons.push(`${linkedJobs.length} job(s) in Job Master`);
+      if (activeAssignmentsCount > 0) reasons.push(`${activeAssignmentsCount} active work assignment(s)`);
+      res.status(409).json({
+        success: false,
+        message: `Cannot delete/archive Employee "${existing.name}". They are linked to ${reasons.join(' and ')}. Please unassign, transfer, or delete those jobs first.`,
+      });
+      return;
+    }
+
+    await Employee.findOneAndUpdate(
       { _id: id, organizationId },
       { status: 'archived' },
       { new: true }
     );
-
-    if (!employee) {
-      res.status(404).json({ success: false, message: 'Employee not found' });
-      return;
-    }
 
     res.json({ success: true, message: 'Employee archived successfully' });
   } catch (error) {
@@ -526,11 +633,24 @@ export const deleteEmployeeCategory = async (req: Request, res: Response, next: 
   try {
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
-    const deleted = await EmployeeCategory.findOneAndDelete({ _id: id, organizationId });
-    if (!deleted) {
+    const existing = await EmployeeCategory.findOne({ _id: id, organizationId });
+    if (!existing) {
       res.status(404).json({ success: false, message: 'Category not found' });
       return;
     }
+    const usedCount = await Employee.countDocuments({
+      organizationId,
+      department: existing.name,
+      status: { $ne: 'archived' },
+    });
+    if (usedCount > 0) {
+      res.status(409).json({
+        success: false,
+        message: `Cannot delete Category "${existing.name}". It is assigned to ${usedCount} employee(s) in Employee Master. Please update or remove those employees first.`,
+      });
+      return;
+    }
+    await EmployeeCategory.findOneAndDelete({ _id: id, organizationId });
     res.json({ success: true, message: 'Category deleted successfully' });
   } catch (error) {
     next(error);
@@ -598,11 +718,24 @@ export const deleteEmployeeGroup = async (req: Request, res: Response, next: Nex
   try {
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
-    const deleted = await EmployeeGroup.findOneAndDelete({ _id: id, organizationId });
-    if (!deleted) {
+    const existing = await EmployeeGroup.findOne({ _id: id, organizationId });
+    if (!existing) {
       res.status(404).json({ success: false, message: 'Group not found' });
       return;
     }
+    const usedCount = await Employee.countDocuments({
+      organizationId,
+      groupName: existing.name,
+      status: { $ne: 'archived' },
+    });
+    if (usedCount > 0) {
+      res.status(409).json({
+        success: false,
+        message: `Cannot delete Group "${existing.name}". It is assigned to ${usedCount} employee(s) in Employee Master. Please update or remove those employees first.`,
+      });
+      return;
+    }
+    await EmployeeGroup.findOneAndDelete({ _id: id, organizationId });
     res.json({ success: true, message: 'Group deleted successfully' });
   } catch (error) {
     next(error);

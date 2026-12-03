@@ -136,9 +136,9 @@ export const deleteTag = async (req: Request, res: Response, next: NextFunction)
     });
 
     if (linkedCount > 0) {
-      res.status(400).json({
+      res.status(409).json({
         success: false,
-        message: `Cannot delete tag because it is assigned to ${linkedCount} client(s).`,
+        message: `Cannot delete this tag. It is currently assigned to ${linkedCount} client(s) in Client Master. Please remove this tag from those clients first.`,
       });
       return;
     }

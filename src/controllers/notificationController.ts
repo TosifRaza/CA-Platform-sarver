@@ -4,11 +4,16 @@ import { Notification } from '../models/Operations.js';
 export const getNotifications = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const organizationId = req.user!.organizationId;
-    const notifications = await Notification.find({ organizationId })
+    const userId = req.user!.userId;
+    const query = {
+      organizationId,
+      $or: [{ userId }, { userId: null }],
+    };
+    const notifications = await Notification.find(query)
       .sort({ createdAt: -1 })
       .limit(30);
 
-    const unreadCount = await Notification.countDocuments({ organizationId, isRead: false });
+    const unreadCount = await Notification.countDocuments({ ...query, isRead: false });
 
     res.json({
       success: true,

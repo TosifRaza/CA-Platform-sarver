@@ -16,6 +16,7 @@ import * as clientWorkMapCtrl from '../controllers/clientWorkMappingController.j
 import * as empCtrl from '../controllers/employeeMasterController.js';
 import * as mastersCtrl from '../controllers/mastersController.js';
 import * as docCtrl from '../controllers/documentController.js';
+import * as docReqCtrl from '../controllers/documentRequestController.js';
 import * as paymentCtrl from '../controllers/paymentController.js';
 import * as reportCtrl from '../controllers/reportController.js';
 import * as notifCtrl from '../controllers/notificationController.js';
@@ -27,6 +28,8 @@ const router = Router();
 // --- Auth Routes ---
 router.post('/auth/login', authCtrl.login);
 router.post('/auth/register', authCtrl.register);
+router.get('/auth/employee-registration-options', authCtrl.getEmployeeRegistrationOptions);
+router.post('/auth/register-employee', authCtrl.registerEmployee);
 router.post('/auth/refresh', authCtrl.refreshToken);
 router.post('/auth/logout', authCtrl.logout);
 router.get('/auth/me', authenticate, authCtrl.getMe);
@@ -97,19 +100,38 @@ router.delete('/client-work-mappings/:id', authenticate, requireRole(['Super Adm
 router.post('/client-work-mappings/:id/convert-to-jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.convertMappingToJobs);
 router.post('/client-work-mappings/:id/request-documents', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), clientWorkMapCtrl.saveAndRequestDocuments);
 
-// --- Job Master Routes ---
-router.get('/jobs', authenticate, jobCtrl.getJobs);
-router.get('/jobs/:id', authenticate, jobCtrl.getJobById);
+// --- Job Master Routes (Doc Only users are restricted to Documents only) ---
+const blockDocOnly = requireRole(['Super Admin', 'CA Admin', 'Manager', 'Employee', 'Viewer']);
+router.get('/jobs/my-jobs', authenticate, blockDocOnly, jobCtrl.getMyJobs);
+router.get('/jobs', authenticate, blockDocOnly, jobCtrl.getJobs);
+router.get('/jobs/:id', authenticate, blockDocOnly, jobCtrl.getJobById);
 router.post('/jobs', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJob);
 router.post('/jobs/from-mapping', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.createJobFromMapping);
 router.patch('/jobs/:id/toggle-assign', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.toggleJobAssignStatus);
 router.patch('/jobs/:id/assign-employee', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.assignEmployeeToJob);
-router.patch('/jobs/:id/start', authenticate, jobCtrl.startJob);
-router.patch('/jobs/:id/submit-completion', authenticate, jobCtrl.submitJobCompletion);
+router.patch('/jobs/:id/respond', authenticate, blockDocOnly, jobCtrl.respondToJobAssignment);
+router.post('/jobs/:id/daily-log', authenticate, blockDocOnly, jobCtrl.createJobDailyLog);
+router.get('/jobs/:id/daily-logs', authenticate, blockDocOnly, jobCtrl.getJobDailyLogs);
+router.patch('/jobs/:id/start', authenticate, blockDocOnly, jobCtrl.startJob);
+router.patch('/jobs/:id/submit-completion', authenticate, blockDocOnly, jobCtrl.submitJobCompletion);
 router.patch('/jobs/:id/review-accept', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.reviewAndAcceptJob);
-router.patch('/jobs/:id/work-push', authenticate, jobCtrl.toggleWorkPushFlag);
-router.post('/jobs/:id/switch-employee', authenticate, jobCtrl.switchJobEmployee);
+router.patch('/jobs/:id/reopen-employee', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.reopenEmployeeAssignment);
+router.patch('/jobs/:id/work-push', authenticate, blockDocOnly, jobCtrl.toggleWorkPushFlag);
+router.post('/jobs/:id/switch-employee', authenticate, blockDocOnly, jobCtrl.switchJobEmployee);
+router.post('/jobs/:id/revoke-employee', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.revokeEmployeeFromJob);
+router.post('/jobs/:id/assign-doc-only', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.assignDocOnlyEmployee);
 router.delete('/jobs/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), jobCtrl.deleteJob);
+
+// --- Admin Team Activity & Employee Job Tracking Hub ---
+router.get('/employee-activity/overview', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.getTeamActivityOverview);
+router.get('/employee-activity/live-board', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), jobCtrl.getLiveTeamBoard);
+
+// --- Missing Document & Client Email Approval Workflow ---
+router.get('/document-requests', authenticate, docReqCtrl.getDocumentRequests);
+router.post('/document-requests', authenticate, blockDocOnly, docReqCtrl.createDocumentRequest);
+router.patch('/document-requests/:id/admin-send', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), docReqCtrl.approveAndSendDocumentRequest);
+router.patch('/document-requests/:id/admin-reject', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), docReqCtrl.rejectDocumentRequest);
+router.patch('/document-requests/:id/resolve', authenticate, blockDocOnly, docReqCtrl.resolveDocumentRequest);
 
 // --- Employee Master Routes ---
 router.get('/employees/categories', authenticate, empCtrl.getEmployeeCategories);
@@ -132,6 +154,8 @@ router.post('/employees/:id/assign-work', authenticate, requireRole(['Super Admi
 // --- Other Masters (FY, Branch, Service, DocCategory) ---
 router.get('/financial-years', authenticate, mastersCtrl.getFinancialYears);
 router.post('/financial-years', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.createFinancialYear);
+router.put('/financial-years/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.updateFinancialYear);
+router.delete('/financial-years/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.deleteFinancialYear);
 router.patch('/financial-years/:id/activate', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.setActiveFinancialYear);
 
 router.get('/branches', authenticate, mastersCtrl.getBranches);
@@ -145,11 +169,15 @@ router.put('/services/:id', authenticate, requireRole(['Super Admin', 'CA Admin'
 router.delete('/services/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.deleteService);
 
 router.get('/document-categories', authenticate, mastersCtrl.getDocumentCategories);
-router.post('/document-categories', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.createDocumentCategory);
+router.post('/document-categories', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager', 'Doc Only']), mastersCtrl.createDocumentCategory);
+router.put('/document-categories/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), mastersCtrl.updateDocumentCategory);
+router.delete('/document-categories/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), mastersCtrl.deleteDocumentCategory);
 
 // --- Documents ---
 router.get('/documents', authenticate, docCtrl.getDocuments);
 router.post('/documents/upload', authenticate, upload.single('file'), docCtrl.uploadDocument);
+router.put('/documents/:id', authenticate, upload.single('file'), docCtrl.updateDocument);
+router.post('/documents/:id/request-email', authenticate, docCtrl.requestDocumentEmail);
 router.get('/documents/:id/download', authenticate, docCtrl.downloadDocument);
 router.delete('/documents/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), docCtrl.deleteDocument);
 

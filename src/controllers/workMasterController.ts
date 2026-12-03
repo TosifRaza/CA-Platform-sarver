@@ -1,12 +1,28 @@
 import { Request, Response, NextFunction } from 'express';
 import { WorkMaster } from '../models/WorkMaster.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
-import { JobMaster } from '../models/prismaModels.js';
+import { JobMaster, JobSwitchLog } from '../models/prismaModels.js';
 import { Employee } from '../models/Employee.js';
 import { Client } from '../models/Client.js';
 import { TaxMaster } from '../models/TaxMaster.js';
 import { ActivityLog } from '../models/Operations.js';
+import { buildWorkMasterDeleteBlocker } from '../utils/deleteDependencyHelper.js';
 import { workMasterSchema } from '../validators/index.js';
+
+const extractIds = (singleId: any, idList: any): string[] => {
+  const result = new Set<string>();
+  if (singleId) {
+    const id = typeof singleId === 'object' && singleId !== null ? singleId._id || singleId.id : singleId;
+    if (id) result.add(String(id));
+  }
+  if (Array.isArray(idList)) {
+    for (const item of idList) {
+      const id = typeof item === 'object' && item !== null ? item._id || item.id : item;
+      if (id) result.add(String(id));
+    }
+  }
+  return Array.from(result);
+};
 
 export const getWorkMasters = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -61,8 +77,9 @@ export const getWorkMasters = async (req: Request, res: Response, next: NextFunc
       .limit(limitNum);
 
     // Compute assigned employees & clients for these Work Masters (WorkAssignment + JobMaster)
-    const workIds = works.map((work: any) => work._id);
-    const [workAssignments, jobs] = workIds.length > 0
+    const workIds = works.map((work: any) => String(work._id));
+    const workIdSet = new Set<string>(workIds);
+    const [workAssignments, allOrgJobs] = workIds.length > 0
       ? await Promise.all([
           WorkAssignment.find({
             organizationId,
@@ -71,26 +88,53 @@ export const getWorkMasters = async (req: Request, res: Response, next: NextFunc
           }),
           JobMaster.find({
             organizationId,
-            workMasterId: { $in: workIds },
           }),
         ])
       : [[], []];
-    const assignments = [...workAssignments, ...jobs];
-    const employeeIds = [...new Set(assignments.map((assignment: any) => assignment.employeeId).filter(Boolean))];
-    const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }) : [];
-    const employeeById = new Map<string, any>(employees.map((employee: any) => [employee._id, employee]));
-    const assignmentGroups = new Map<string, { workMasterId: string; employeeId: string; count: number; clients: Set<string> }>();
-    assignments.forEach((assignment: any) => {
-      if (!assignment.employeeId) return;
-      const key = `${assignment.workMasterId}:${assignment.employeeId}`;
-      const group = assignmentGroups.get(key) || {
+
+    const matchingJobs = allOrgJobs.filter((job: any) =>
+      extractIds(job.workMasterId, job.workMasterIds).some((wId) => workIdSet.has(wId))
+    );
+
+    const expandedAssignments: Array<{ workMasterId: string; employeeId: string; clientId: string }> = [];
+
+    for (const assignment of workAssignments as any[]) {
+      if (!assignment.employeeId || !assignment.workMasterId) continue;
+      expandedAssignments.push({
         workMasterId: String(assignment.workMasterId),
         employeeId: String(assignment.employeeId),
+        clientId: String(assignment.clientId || ''),
+      });
+    }
+
+    for (const job of matchingJobs as any[]) {
+      const jobWorkIds = extractIds(job.workMasterId, job.workMasterIds).filter((wId) => workIdSet.has(wId));
+      const jobEmpIds = extractIds(job.employeeId, job.employeeIds);
+      for (const wId of jobWorkIds) {
+        for (const empId of jobEmpIds) {
+          expandedAssignments.push({
+            workMasterId: wId,
+            employeeId: empId,
+            clientId: String(job.clientId || ''),
+          });
+        }
+      }
+    }
+
+    const employeeIds = [...new Set(expandedAssignments.map((a) => a.employeeId).filter(Boolean))];
+    const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }) : [];
+    const employeeById = new Map<string, any>(employees.map((employee: any) => [String(employee._id), employee]));
+    const assignmentGroups = new Map<string, { workMasterId: string; employeeId: string; count: number; clients: Set<string> }>();
+    expandedAssignments.forEach((assignment) => {
+      const key = `${assignment.workMasterId}:${assignment.employeeId}`;
+      const group = assignmentGroups.get(key) || {
+        workMasterId: assignment.workMasterId,
+        employeeId: assignment.employeeId,
         count: 0,
         clients: new Set<string>(),
       };
       group.count += 1;
-      group.clients.add(String(assignment.clientId));
+      if (assignment.clientId) group.clients.add(assignment.clientId);
       assignmentGroups.set(key, group);
     });
 
@@ -173,7 +217,7 @@ export const getWorkMasterAssignments = async (req: Request, res: Response, next
       return;
     }
 
-    const [workAssignments, jobs] = await Promise.all([
+    const [workAssignments, allOrgJobs] = await Promise.all([
       WorkAssignment.find({
         organizationId,
         workMasterId: id,
@@ -184,19 +228,49 @@ export const getWorkMasterAssignments = async (req: Request, res: Response, next
         .sort({ dueDate: 1 }),
       JobMaster.find({
         organizationId,
-        workMasterId: id,
       })
         .populate('employeeId', 'name employeeCode designation email mobile department')
         .populate('clientId', 'name businessName clientCode pan mobile email')
         .sort({ assignedAt: -1 }),
     ]);
 
-    const normalizedJobs = jobs.map((j: any) => ({
-      ...j,
-      workCode: '-',
-      dueDate: j.dueDate || j.assignedAt,
-      isJob: true,
-    }));
+    const jobs = allOrgJobs.filter((j: any) =>
+      extractIds(j.workMasterId, j.workMasterIds).includes(String(id))
+    );
+
+    const jobEmployeeIds = [
+      ...new Set(jobs.flatMap((j: any) => extractIds(j.employeeId, j.employeeIds))),
+    ];
+    const jobEmployees = jobEmployeeIds.length
+      ? await Employee.find({ _id: { $in: jobEmployeeIds } })
+      : [];
+    const jobEmployeeById = new Map<string, any>(
+      jobEmployees.map((emp: any) => [String(emp._id), emp])
+    );
+
+    const normalizedJobs: any[] = [];
+    for (const j of jobs as any[]) {
+      const empIds = extractIds(j.employeeId, j.employeeIds);
+      if (empIds.length <= 1) {
+        normalizedJobs.push({
+          ...j,
+          workCode: j.jobCode || '-',
+          dueDate: j.dueDate || j.assignedAt,
+          isJob: true,
+        });
+      } else {
+        for (const empId of empIds) {
+          const empObj = jobEmployeeById.get(empId) || j.employeeId;
+          normalizedJobs.push({
+            ...j,
+            employeeId: empObj,
+            workCode: j.jobCode || '-',
+            dueDate: j.dueDate || j.assignedAt,
+            isJob: true,
+          });
+        }
+      }
+    }
 
     const assignments = [...normalizedJobs, ...workAssignments];
 
@@ -233,6 +307,34 @@ export const getWorkMasterAssignments = async (req: Request, res: Response, next
       group.assignments.push(a);
     });
 
+    const jobIds = jobs.map((j: any) => String(j._id));
+    const rawTransferLogs = jobIds.length
+      ? await JobSwitchLog.find({
+          organizationId,
+          jobId: { $in: jobIds },
+        })
+          .populate('fromEmployeeId', 'name employeeCode designation')
+          .populate('toEmployeeId', 'name employeeCode designation')
+          .populate('switchedBy', 'name email')
+          .sort({ switchedAt: -1 })
+      : [];
+
+    const jobById = new Map<string, any>(jobs.map((j: any) => [String(j._id), j]));
+    const transferLogs = rawTransferLogs.map((log: any) => {
+      const job = jobById.get(String(log.jobId));
+      return {
+        _id: log._id,
+        jobId: log.jobId,
+        jobCode: job?.jobCode || '-',
+        clientName: job?.clientId?.businessName || job?.clientId?.name || job?.companyName || 'Client',
+        fromEmployee: log.fromEmployeeId || null,
+        toEmployee: log.toEmployeeId || null,
+        switchedBy: log.switchedBy || null,
+        switchedAt: log.switchedAt || log.createdAt,
+        reason: log.reason,
+      };
+    });
+
     res.json({
       success: true,
       workMaster: {
@@ -245,6 +347,7 @@ export const getWorkMasterAssignments = async (req: Request, res: Response, next
       },
       data: assignments,
       employeeSummary: Array.from(employeeMap.values()),
+      transferLogs,
       totalAssignments: assignments.length,
     });
   } catch (error) {
@@ -476,11 +579,23 @@ export const deleteWorkMaster = async (req: Request, res: Response, next: NextFu
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
 
-    const work = await WorkMaster.findOneAndDelete({ _id: id, organizationId });
-    if (!work) {
+    const existing = await WorkMaster.findOne({ _id: id, organizationId });
+    if (!existing) {
       res.status(404).json({ success: false, message: 'Work template not found' });
       return;
     }
+
+    const blocker = await buildWorkMasterDeleteBlocker(organizationId, existing);
+    if (blocker) {
+      res.status(409).json({
+        success: false,
+        message: blocker.message,
+        deleteOrder: blocker.deleteOrder,
+      });
+      return;
+    }
+
+    const work = await WorkMaster.findOneAndDelete({ _id: id, organizationId });
 
     await ActivityLog.create({
       organizationId,

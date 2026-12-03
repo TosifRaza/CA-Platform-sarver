@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Client } from '../models/Client.js';
 import { WorkAssignment } from '../models/WorkAssignment.js';
-import { JobMaster } from '../models/prismaModels.js';
+import { JobMaster, ClientWorkMapping, TaxFiling } from '../models/prismaModels.js';
 import { Payment } from '../models/Operations.js';
 import { DocumentModel } from '../models/Document.js';
 import { ActivityLog } from '../models/Operations.js';
@@ -149,14 +149,19 @@ export const getClientById = async (req: Request, res: Response, next: NextFunct
     const payments = await Payment.find({ organizationId, clientId: id }).sort({ paymentDate: -1 });
 
     // Related documents (client uploads + work template uploaded documents)
-    const clientDocs = await DocumentModel.find({ organizationId, clientId: id }).sort({ createdAt: -1 });
+    const clientDocs = await DocumentModel.find({ organizationId, clientId: id })
+      .populate('categoryId', 'name code')
+      .sort({ createdAt: -1 });
     const docMap = new Map<string, any>();
     for (const d of clientDocs) {
+      const hasFile = Boolean(d.storagePath && d.availabilityStatus !== 'Not Available');
       docMap.set(d._id, {
         _id: d._id,
-        documentId: d._id,
-        documentName: d.description || d.originalName,
-        originalName: d.originalName,
+        documentId: hasFile ? d._id : null,
+        documentName: d.documentName || d.categoryId?.name || d.originalName || 'Document',
+        originalName: d.originalName || null,
+        availabilityStatus: d.availabilityStatus || (hasFile ? 'Available' : 'Not Available'),
+        description: d.description || null,
         workName: null,
         createdAt: d.createdAt,
       });
@@ -200,33 +205,48 @@ export const createClient = async (req: Request, res: Response, next: NextFuncti
     const organizationId = req.user!.organizationId;
     const validated = clientSchema.parse(req.body);
 
-    // Check duplicate within organization
+    // Check duplicate among active (non-archived) clients within organization
     if (validated.gstin) {
-      const existingGstin = await Client.findOne({ organizationId, gstin: validated.gstin });
+      const existingGstin = await Client.findOne({
+        organizationId,
+        gstin: validated.gstin,
+        status: { $ne: 'archived' },
+      });
       if (existingGstin) {
         res.status(409).json({ success: false, message: `A business with GSTIN ${validated.gstin} is already registered.` });
         return;
       }
     }
 
-    const existingPan = await Client.findOne({
-      organizationId,
-      pan: validated.pan,
-    });
-    if (existingPan) {
-      res.status(409).json({
-        success: false,
-        message: `A client with PAN ${validated.pan} is already registered.`,
+    if (validated.pan) {
+      const existingPan = await Client.findOne({
+        organizationId,
+        pan: validated.pan,
+        status: { $ne: 'archived' },
       });
-      return;
+      if (existingPan) {
+        res.status(409).json({
+          success: false,
+          message: `A client with PAN ${validated.pan} is already registered.`,
+        });
+        return;
+      }
     }
 
-    // Auto-generate clientCode
-    const count = await Client.countDocuments({ organizationId });
-    const clientCode = `CL-${String(count + 1).padStart(4, '0')}`;
+    // Auto-generate next unique clientCode (safe even after deletions)
+    const allClients = await Client.find({ organizationId }).select('clientCode');
+    const maxNum = (allClients as any[]).reduce((max, c) => {
+      const match = String(c.clientCode || '').match(/(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return num > max ? num : max;
+    }, 0);
+    const clientCode = `CL-${String(maxNum + 1).padStart(4, '0')}`;
 
     const client = await Client.create({
       ...validated,
+      pan: validated.pan || '',
+      email: validated.email || '',
+      mobile: validated.mobile || '',
       clientCode,
       organizationId,
     });
@@ -294,31 +314,48 @@ export const deleteClient = async (req: Request, res: Response, next: NextFuncti
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
 
-    const client = await Client.findOneAndUpdate(
-      { _id: id, organizationId },
-      { status: 'archived' },
-      { new: true }
-    );
-
-    if (!client) {
+    const existing = await Client.findOne({ _id: id, organizationId });
+    if (!existing) {
       res.status(404).json({ success: false, message: 'Client not found' });
       return;
     }
+
+    const [jobsCount, mappingsCount, assignmentsCount, filingsCount] = await Promise.all([
+      JobMaster.countDocuments({ organizationId, clientId: id }),
+      ClientWorkMapping.countDocuments({ organizationId, clientId: id }),
+      WorkAssignment.countDocuments({ organizationId, clientId: id, status: { $ne: 'Cancelled' } }),
+      TaxFiling.countDocuments({ organizationId, clientId: id }),
+    ]);
+
+    if (jobsCount > 0 || mappingsCount > 0 || assignmentsCount > 0 || filingsCount > 0) {
+      const reasons: string[] = [];
+      if (jobsCount > 0) reasons.push(`${jobsCount} job(s) in Job Master`);
+      if (mappingsCount > 0) reasons.push(`${mappingsCount} Client Work Mapping(s)`);
+      if (assignmentsCount > 0) reasons.push(`${assignmentsCount} work assignment(s)`);
+      if (filingsCount > 0) reasons.push(`${filingsCount} tax filing(s)`);
+      res.status(409).json({
+        success: false,
+        message: `Cannot delete/archive Client "${existing.businessName || existing.name}". It has ${reasons.join(', ')}. Please delete those dependent items first.`,
+      });
+      return;
+    }
+
+    await Client.findOneAndDelete({ _id: id, organizationId });
 
     await ActivityLog.create({
       organizationId,
       actorId: req.user!.userId,
       actorName: req.user!.name,
-      action: `Archived client: ${client.businessName || client.name}`,
+      action: `Deleted client: ${existing.businessName || existing.name}`,
       entityType: 'Client',
       entityId: id,
-      icon: 'archive',
-      color: 'orange',
+      icon: 'trash',
+      color: 'red',
     });
 
     res.json({
       success: true,
-      message: 'Client archived successfully',
+      message: 'Client deleted successfully',
     });
   } catch (error) {
     next(error);

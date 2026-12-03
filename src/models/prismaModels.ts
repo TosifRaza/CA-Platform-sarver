@@ -20,9 +20,12 @@ const delegates: Record<string, any> = {
   WorkAssignment: prisma.workAssignment,
   JobMaster: prisma.jobMaster,
   JobSwitchLog: prisma.jobSwitchLog,
+  JobEmployeeAssignment: prisma.jobEmployeeAssignment,
+  JobDailyLog: prisma.jobDailyLog,
   ClientWorkMapping: prisma.clientWorkMapping,
   DocumentCategory: prisma.documentCategory,
   Document: prisma.document,
+  DocumentRequest: prisma.documentRequest,
   Payment: prisma.payment,
   Notification: prisma.notification,
   ActivityLog: prisma.activityLog,
@@ -61,11 +64,30 @@ const relationTargets: Record<string, Record<string, string>> = {
     toEmployeeId: 'Employee',
     switchedBy: 'User',
   },
+  JobEmployeeAssignment: {
+    jobId: 'JobMaster',
+    employeeId: 'Employee',
+    assignedBy: 'User',
+  },
+  JobDailyLog: {
+    jobId: 'JobMaster',
+    employeeId: 'Employee',
+    userId: 'User',
+  },
   Document: {
     clientId: 'Client',
     workAssignmentId: 'WorkAssignment',
     categoryId: 'DocumentCategory',
     uploadedBy: 'User',
+  },
+  DocumentRequest: {
+    jobId: 'JobMaster',
+    clientId: 'Client',
+    documentId: 'Document',
+    requestedByEmployeeId: 'Employee',
+    requestedByUserId: 'User',
+    reviewedByUserId: 'User',
+    resolvedByUserId: 'User',
   },
   Payment: { clientId: 'Client', workAssignmentId: 'WorkAssignment' },
   TaxFiling: {
@@ -81,7 +103,7 @@ const jsonArrayDefaults: Record<string, string[]> = {
   TaxMaster: ['applicableClientTypes', 'filingSchedule'],
   WorkMaster: ['defaultChecklist', 'defaultDocuments', 'defaultDocumentFiles'],
   WorkAssignment: ['checklist'],
-  JobMaster: ['workMasterIds', 'employeeIds'],
+  JobMaster: ['workMasterIds', 'employeeIds', 'selectedEmployeeIds'],
   ClientWorkMapping: ['workMasterIds', 'requestedDocuments'],
   DocumentCategory: ['allowedTypes'],
   TaxFiling: ['extensionHistory', 'documentIds', 'reminderDays'],
@@ -107,9 +129,12 @@ const dateFields: Record<string, string[]> = {
   WorkAssignment: ['startDate', 'dueDate', 'completedAt', 'filedAt', 'createdAt', 'updatedAt'],
   JobMaster: ['assignedAt', 'dueDate', 'completedAt', 'submittedAt', 'reviewedAt', 'workPushedAt', 'createdAt', 'updatedAt'],
   JobSwitchLog: ['switchedAt', 'createdAt'],
+  JobEmployeeAssignment: ['assignedAt', 'acceptedAt', 'rejectedAt', 'submittedAt', 'removedAt', 'createdAt', 'updatedAt'],
+  JobDailyLog: ['createdAt', 'updatedAt'],
   ClientWorkMapping: ['workGivenDate', 'documentRequestSentAt', 'createdAt', 'updatedAt'],
   DocumentCategory: ['createdAt', 'updatedAt'],
-  Document: ['createdAt', 'updatedAt'],
+  Document: ['emailRequestedAt', 'createdAt', 'updatedAt'],
+  DocumentRequest: ['reviewedAt', 'sentAt', 'resolvedAt', 'createdAt', 'updatedAt'],
   Payment: ['paymentDate', 'createdAt', 'updatedAt'],
   Notification: ['createdAt'],
   ActivityLog: ['createdAt'],
@@ -177,7 +202,7 @@ const cleanData = (modelName: string, input: any, isUpdate = false): Record<stri
   }
 
   if (modelName === 'TaxMaster') {
-    source.frequency ??= source.filingFrequency;
+    source.frequency ??= source.filingFrequency ?? (isUpdate ? undefined : 'Monthly');
     source.filingFrequency ??= source.frequency;
     source.effectiveDueDate = source.extendedDueDate || source.originalDueDate || source.effectiveDueDate;
     source.submissionDate ??= source.actualSubmissionDate;
@@ -419,9 +444,12 @@ export const WorkMaster = createPrismaModel('WorkMaster') as any;
 export const WorkAssignment = createPrismaModel('WorkAssignment') as any;
 export const JobMaster = createPrismaModel('JobMaster') as any;
 export const JobSwitchLog = createPrismaModel('JobSwitchLog') as any;
+export const JobEmployeeAssignment = createPrismaModel('JobEmployeeAssignment') as any;
+export const JobDailyLog = createPrismaModel('JobDailyLog') as any;
 export const ClientWorkMapping = createPrismaModel('ClientWorkMapping') as any;
 export const DocumentCategory = createPrismaModel('DocumentCategory') as any;
 export const DocumentModel = createPrismaModel('Document') as any;
+export const DocumentRequest = createPrismaModel('DocumentRequest') as any;
 export const Payment = createPrismaModel('Payment') as any;
 export const Notification = createPrismaModel('Notification') as any;
 export const ActivityLog = createPrismaModel('ActivityLog') as any;

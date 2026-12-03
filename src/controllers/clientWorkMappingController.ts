@@ -6,6 +6,7 @@ import {
   JobMaster,
 } from '../models/prismaModels.js';
 import { ActivityLog } from '../models/Operations.js';
+import { buildClientWorkMappingDeleteBlocker } from '../utils/deleteDependencyHelper.js';
 import { clientWorkMappingSchema } from '../validators/index.js';
 
 const generateNextCode = (items: Array<{ [key: string]: any }>, field: string, prefix: string) => {
@@ -18,6 +19,80 @@ const generateNextCode = (items: Array<{ [key: string]: any }>, field: string, p
     }
   }
   return maxSeq;
+};
+
+const getJobWorkIds = (job: any): string[] => {
+  if (Array.isArray(job?.workMasterIds) && job.workMasterIds.length > 0) {
+    return job.workMasterIds.map(String);
+  }
+  if (job?.workMasterId) {
+    const single =
+      typeof job.workMasterId === 'object'
+        ? job.workMasterId._id || job.workMasterId.id
+        : job.workMasterId;
+    if (single) return [String(single)];
+  }
+  return [];
+};
+
+/**
+ * Returns a map of workMasterId -> blocking reference (mappingCode or jobCode)
+ * for works that are currently ACTIVE (locked = 1) for a client.
+ * A mapped work automatically unlocks (0) once all jobs for that mapping + work are Completed.
+ */
+const getActiveLockedWorkMap = async (
+  organizationId: string,
+  clientId: string,
+  excludeMappingId?: string
+): Promise<Map<string, string>> => {
+  const [clientMappings, clientJobs] = await Promise.all([
+    ClientWorkMapping.find({ organizationId, clientId }),
+    JobMaster.find({ organizationId, clientId }),
+  ]);
+
+  const jobsByMapping = new Map<string, any[]>();
+  for (const j of clientJobs as any[]) {
+    const mid = j.clientWorkMappingId ? String(j.clientWorkMappingId) : '';
+    if (mid) {
+      const list = jobsByMapping.get(mid) || [];
+      list.push(j);
+      jobsByMapping.set(mid, list);
+    }
+  }
+
+  const locked = new Map<string, string>();
+
+  // 1. Check each existing mapping for this client
+  for (const m of clientMappings as any[]) {
+    const mId = String(m._id || m.id);
+    if (excludeMappingId && mId === String(excludeMappingId)) continue;
+
+    const mappedIds: string[] = Array.isArray(m.workMasterIds) ? m.workMasterIds.map(String) : [];
+    const mappingJobs = jobsByMapping.get(mId) || [];
+
+    for (const wid of mappedIds) {
+      const jobsForWork = mappingJobs.filter((j) => getJobWorkIds(j).includes(wid));
+      const isCompletedCycle =
+        jobsForWork.length > 0 && jobsForWork.every((j) => j.status === 'Completed');
+
+      // Locked (1) if no job yet OR any job for this work is not Completed
+      if (!isCompletedCycle && !locked.has(wid)) {
+        locked.set(wid, m.mappingCode || 'Existing Mapping');
+      }
+    }
+  }
+
+  // 2. Also lock if any non-Completed job exists directly for this client + work
+  for (const j of clientJobs as any[]) {
+    if (j.status === 'Completed') continue;
+    for (const wid of getJobWorkIds(j)) {
+      if (!locked.has(wid)) {
+        locked.set(wid, j.jobCode || 'Active Job');
+      }
+    }
+  }
+
+  return locked;
 };
 
 const enrichMappings = async (organizationId: string, mappings: any[]) => {
@@ -62,11 +137,25 @@ const enrichMappings = async (organizationId: string, mappings: any[]) => {
       ids.length > 0
         ? ids.map((id) => workMap.get(id)).filter(Boolean)
         : jobs.map((j) => j.workMasterId).filter(Boolean);
+    const activeWorkMasterIds: string[] = [];
+    const completedWorkMasterIds: string[] = [];
+    for (const wid of ids) {
+      const jobsForWork = jobs.filter((j) => getJobWorkIds(j).includes(wid));
+      const isCompletedCycle =
+        jobsForWork.length > 0 && jobsForWork.every((j) => j.status === 'Completed');
+      if (isCompletedCycle) {
+        completedWorkMasterIds.push(wid);
+      } else {
+        activeWorkMasterIds.push(wid);
+      }
+    }
     return {
       ...m,
       works: resolvedWorks,
       jobs,
       jobsCount: jobs.length,
+      activeWorkMasterIds,
+      completedWorkMasterIds,
     };
   });
 };
@@ -138,10 +227,14 @@ export const createClientWorkMapping = async (
     const validated = clientWorkMappingSchema.parse(req.body);
     const uniqueWorkIds = Array.from(new Set(validated.workMasterIds));
 
-    const [client, works, existingMappings] = await Promise.all([
+    const [client, works, existingMappings, activeLockedMap] = await Promise.all([
       Client.findOne({ _id: validated.clientId, organizationId }),
-      WorkMaster.find({ organizationId, _id: { $in: uniqueWorkIds } }),
+      WorkMaster.find({ organizationId, _id: { $in: uniqueWorkIds } }).populate(
+        'taxId',
+        'applicableFinancialYear'
+      ),
       ClientWorkMapping.find({ organizationId }).select('mappingCode'),
+      getActiveLockedWorkMap(organizationId, validated.clientId),
     ]);
 
     if (!client) {
@@ -156,8 +249,37 @@ export const createClientWorkMapping = async (
       return;
     }
 
-    const year = new Date().getFullYear();
-    const prefix = `MAP-${year}-`;
+    // Block only works that are still active (locked = 1); completed cycles unlock automatically (0)
+    const workNameById = new Map<string, string>(
+      (works as any[]).map((w) => [String(w._id || w.id), w.workName || 'Work'])
+    );
+    const duplicates: string[] = [];
+    for (const wid of uniqueWorkIds) {
+      const blockingRef = activeLockedMap.get(String(wid));
+      if (blockingRef) {
+        duplicates.push(`${workNameById.get(String(wid)) || 'Work'} (${blockingRef})`);
+      }
+    }
+    if (duplicates.length > 0) {
+      res.status(409).json({
+        success: false,
+        message: `Already actively mapped to this client: ${Array.from(new Set(duplicates)).join(', ')}. It will automatically unlock once its job is Completed.`,
+      });
+      return;
+    }
+
+    const workGivenDateObj = validated.workGivenDate ? new Date(validated.workGivenDate) : new Date();
+    const validGivenDate = Number.isNaN(workGivenDateObj.getTime()) ? new Date() : workGivenDateObj;
+    const actionYear = validGivenDate.getFullYear();
+    const taxFy = (works as any[])
+      .map((w) => w?.taxId?.applicableFinancialYear)
+      .find(Boolean);
+    const computedFy =
+      validGivenDate.getMonth() >= 3
+        ? `${actionYear}-${actionYear + 1}`
+        : `${actionYear - 1}-${actionYear}`;
+    const fyYear = String(taxFy || computedFy).replace(/^FY\s*/i, '').trim();
+    const prefix = `MAP/${actionYear}/${fyYear}/`;
     const maxSeq = generateNextCode(existingMappings, 'mappingCode', prefix);
     const mappingCode = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 
@@ -172,7 +294,7 @@ export const createClientWorkMapping = async (
       workMasterIds: uniqueWorkIds,
       period: validated.period?.trim() || null,
       financialYearId: validated.financialYearId || null,
-      workGivenDate: validated.workGivenDate ? new Date(validated.workGivenDate) : new Date(),
+      workGivenDate: validGivenDate,
       notes: validated.notes?.trim() || null,
       status: 'Mapped',
       createdBy: req.user!.userId,
@@ -223,9 +345,10 @@ export const updateClientWorkMapping = async (
       return;
     }
 
-    const [client, works] = await Promise.all([
+    const [client, works, activeLockedMap] = await Promise.all([
       Client.findOne({ _id: validated.clientId, organizationId }),
       WorkMaster.find({ organizationId, _id: { $in: uniqueWorkIds } }),
+      getActiveLockedWorkMap(organizationId, validated.clientId, id),
     ]);
 
     if (!client) {
@@ -236,6 +359,24 @@ export const updateClientWorkMapping = async (
       res.status(400).json({
         success: false,
         message: 'One or more selected Work Master items were not found',
+      });
+      return;
+    }
+
+    const workNameById = new Map<string, string>(
+      (works as any[]).map((w) => [String(w._id || w.id), w.workName || 'Work'])
+    );
+    const duplicates: string[] = [];
+    for (const wid of uniqueWorkIds) {
+      const blockingRef = activeLockedMap.get(String(wid));
+      if (blockingRef) {
+        duplicates.push(`${workNameById.get(String(wid)) || 'Work'} (${blockingRef})`);
+      }
+    }
+    if (duplicates.length > 0) {
+      res.status(409).json({
+        success: false,
+        message: `Already actively mapped to this client: ${Array.from(new Set(duplicates)).join(', ')}. It will automatically unlock once its job is Completed.`,
       });
       return;
     }
@@ -289,15 +430,12 @@ export const deleteClientWorkMapping = async (
       return;
     }
 
-    const linkedJobsCount = await JobMaster.countDocuments({
-      organizationId,
-      clientWorkMappingId: id,
-    });
-
-    if (linkedJobsCount > 0) {
+    const blocker = await buildClientWorkMappingDeleteBlocker(organizationId, existing);
+    if (blocker) {
       res.status(409).json({
         success: false,
-        message: `Cannot delete mapping because ${linkedJobsCount} job(s) have already been created from it.`,
+        message: blocker.message,
+        deleteOrder: blocker.deleteOrder,
       });
       return;
     }

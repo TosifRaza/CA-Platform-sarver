@@ -13,25 +13,35 @@ export const registerSchema = z.object({
   phone: z.string().optional(),
 });
 
+export const employeeRegisterSchema = z.object({
+  name: z.string().min(2, 'Full name is required'),
+  email: z.string().email('Invalid email address'),
+  mobile: z.string().regex(/^[6-9]\d{9}$/, 'Mobile number must be a valid 10-digit number'),
+  designation: z.string().min(2, 'Designation is required'),
+  department: z.string().min(1, 'Category is required'),
+  groupName: z.string().optional().nullable(),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
 export const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 export const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
 export const clientSchema = z.object({
-  name: z.string().min(2, 'Legal name is required'),
+  name: z.string().min(2, 'Client name is required'),
   groupName: z.string().optional(),
-  clientType: z.enum(['Individual', 'Business', 'Company', 'Partnership', 'LLP', 'Trust', 'Other']),
-  businessType: z.enum(['Proprietorship', 'Partnership', 'Private Limited', 'Public Limited', 'LLP', 'Other']),
+  clientType: z.enum(['Individual', 'Business', 'Company', 'Partnership', 'LLP', 'Trust', 'Other']).default('Individual').optional(),
+  businessType: z.enum(['Proprietorship', 'Partnership', 'Private Limited', 'Public Limited', 'LLP', 'Other']).default('Proprietorship').optional(),
   cin: z.string().optional(),
   incorporationDate: z.string().optional(),
-  pan: z.string().toUpperCase().regex(panRegex, 'Invalid PAN format (e.g. ABCDE1234F)'),
+  pan: z.string().toUpperCase().regex(panRegex, 'Invalid PAN format (e.g. ABCDE1234F)').optional().or(z.literal('')),
   gstin: z.string().toUpperCase().regex(gstinRegex, 'Invalid GSTIN format').optional().or(z.literal('')),
   email: z.string().email('Invalid email format').optional().or(z.literal('')),
-  mobile: z.string().regex(/^[6-9]\d{9}$/, 'Mobile number must be a valid 10-digit number'),
+  mobile: z.string().regex(/^[6-9]\d{9}$/, 'Mobile number must be a valid 10-digit number').optional().or(z.literal('')),
   businessName: z.string().optional(),
   contactPerson: z.string().optional(),
   designation: z.string().optional(),
   secondaryEmail: z.string().email('Invalid email format').optional().or(z.literal('')),
-  alternateMobile: z.string().optional(),
+  alternateMobile: z.string().regex(/^[6-9]\d{9}$/, 'Second mobile number must be a valid 10-digit number').optional().or(z.literal('')),
   businessRegNo: z.string().optional(),
   businessCategory: z.string().optional(),
   industry: z.string().optional(),
@@ -72,7 +82,7 @@ const taxMasterFieldsSchema = z.object({
   taxGroup: z.string().min(2, 'Tax group is required'),
   taxName: z.string().min(2, 'Tax name is required'),
   taxCode: z.string().optional(),
-  frequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).default('Monthly').optional(),
+  frequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).optional(),
   filingFrequency: z.enum(['Monthly', 'Quarterly', 'Yearly', 'Half-Yearly', 'One Time', 'One-Time', 'Custom']).optional(),
   dueDateRule: z.string().min(1, 'Due date rule is required').default('11th Next Month'),
   description: z.string().optional(),
@@ -268,13 +278,6 @@ const validateTaxMasterSchedule = (
         message: 'Extended Due Date must be a valid calendar date',
       });
     }
-    if (period.extendedDate && !period.extensionReason?.trim()) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['filingSchedule', index, 'extensionReason'],
-        message: 'A reason is required when an extended due date is set',
-      });
-    }
     if (!period.extendedDate && period.extensionReason?.trim()) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -297,18 +300,26 @@ const validateTaxMasterSchedule = (
       });
     }
     const expectedPeriod = expectedPeriods?.[index];
-    if (expectedPeriod && period.periodFrom !== expectedPeriod.periodFrom) {
+    if (
+      fromValid &&
+      expectedPeriod &&
+      (period.periodFrom < expectedPeriod.periodFrom || period.periodFrom > expectedPeriod.periodTo)
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['filingSchedule', index, 'periodFrom'],
-        message: `${data.frequency || data.filingFrequency} period ${index + 1} must start on ${expectedPeriod.periodFrom}`,
+        message: `${data.frequency || data.filingFrequency} period ${index + 1} start date must be between ${expectedPeriod.periodFrom} and ${expectedPeriod.periodTo}`,
       });
     }
-    if (expectedPeriod && period.periodTo !== expectedPeriod.periodTo) {
+    if (
+      toValid &&
+      expectedPeriod &&
+      (period.periodTo < expectedPeriod.periodFrom || period.periodTo > expectedPeriod.periodTo)
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['filingSchedule', index, 'periodTo'],
-        message: `${data.frequency || data.filingFrequency} period ${index + 1} must end on ${expectedPeriod.periodTo}`,
+        message: `${data.frequency || data.filingFrequency} period ${index + 1} end date must be between ${expectedPeriod.periodFrom} and ${expectedPeriod.periodTo}`,
       });
     }
     if (
@@ -519,6 +530,9 @@ export const employeeSchema = z.object({
   managerId: z.string().optional(),
   permissions: z.array(z.string()).optional(),
   status: z.enum(['active', 'inactive', 'archived']).default('active'),
+  createPortalAccount: z.boolean().optional(),
+  portalPassword: z.string().min(6, 'Password must be at least 6 characters').optional().or(z.literal('')),
+  portalRole: z.enum(['Super Admin', 'CA Admin', 'Manager', 'Employee', 'Doc Only', 'Viewer']).optional(),
   initialAssignments: z.array(z.object({
     clientId: z.string(),
     workMasterId: z.string(),
@@ -555,10 +569,12 @@ export const jobMasterCreateSchema = z.object({
 export const jobSubmitCompletionSchema = z.object({
   completedAt: z.string().optional(),
   submittedAt: z.string().optional(),
+  submissionScope: z.enum(['My Part', 'Full Job']).optional(),
   submissionRemarks: z.string().optional(),
 });
 
 export const jobReviewAcceptSchema = z.object({
+  decision: z.enum(['approve', 'revision']).default('approve').optional(),
   reviewedAt: z.string().optional(),
   reviewRemarks: z.string().optional(),
 });
@@ -571,8 +587,33 @@ export const jobWorkPushSchema = z.object({
 export const jobSwitchEmployeeSchema = z.object({
   fromEmployeeId: z.string().optional(),
   toEmployeeId: z.string().min(1, 'Target employee is required'),
+  transferType: z.enum(['Complete', 'Partial']).default('Complete').optional(),
+  transferScope: z.enum(['single', 'all']).default('single').optional(),
+  workMasterIds: z.array(z.string().min(1)).optional(),
   reason: z.string().trim().min(3, 'Transfer reason is required'),
   switchedAt: z.string().optional(),
+});
+
+export const jobRevokeEmployeeSchema = z.object({
+  employeeId: z.string().min(1, 'Employee is required'),
+  reason: z.string().trim().optional(),
+});
+
+export const jobAssignDocOnlySchema = z.object({
+  employeeId: z.string().min(1, 'Employee is required'),
+  note: z.string().trim().optional(),
+});
+
+export const jobRespondSchema = z.object({
+  action: z.enum(['accept', 'reject']),
+  reason: z.string().trim().optional(),
+});
+
+export const jobDailyLogSchema = z.object({
+  logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Log date must be YYYY-MM-DD').optional(),
+  workStatus: z.enum(['Worked', 'Did Not Start', 'Blocked', 'Completed']),
+  summary: z.string().trim().optional().default(''),
+  hoursSpent: z.number().min(0).max(24).optional().nullable(),
 });
 
 export const jobAssignEmployeeSchema = z.object({
@@ -583,8 +624,13 @@ export const jobAssignEmployeeSchema = z.object({
 });
 
 export const jobFromMappingSchema = z.object({
-  clientWorkMappingId: z.string().min(1, 'Client Work Mapping is required'),
+  jobType: z.enum(['Client Work', 'Internal', 'Others']).default('Client Work').optional(),
+  clientWorkMappingId: z.string().optional().nullable(),
+  workMasterIds: z.array(z.string().min(1)).optional(),
+  jobTitle: z.string().trim().optional().nullable(),
+  companyName: z.string().trim().optional().nullable(),
   employeeIds: z.array(z.string().min(1)).min(1, 'Select at least one employee'),
+  employeeWorkAssignments: z.record(z.string(), z.array(z.string())).optional(),
   isAssigned: z.boolean().default(false).optional(),
   dueDate: z.string().optional().nullable(),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium').optional(),

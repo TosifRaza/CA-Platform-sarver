@@ -3,6 +3,7 @@ import { TaxMaster } from '../models/TaxMaster.js';
 import { TaxGroup } from '../models/TaxGroup.js';
 import { ActivityLog } from '../models/Operations.js';
 import { taxMasterSchema, taxMasterUpdateSchema } from '../validators/index.js';
+import { buildTaxMasterDeleteBlocker } from '../utils/deleteDependencyHelper.js';
 
 export const getTaxes = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -95,8 +96,13 @@ export const createTax = async (req: Request, res: Response, next: NextFunction)
     const last = await TaxMaster.findOne({ organizationId }).sort({ taxId: -1 });
     const nextId = (last?.taxId || 0) + 1;
 
+    const resolvedFrequency =
+      validated.frequency || validated.filingFrequency || groupExists.defaultFrequency || 'Monthly';
+
     const tax = await TaxMaster.create({
       ...validated,
+      frequency: resolvedFrequency,
+      filingFrequency: validated.filingFrequency || resolvedFrequency,
       taxGroup: groupExists.groupName, // Store canonical group name
       taxId: nextId,
       organizationId,
@@ -201,11 +207,23 @@ export const deleteTax = async (req: Request, res: Response, next: NextFunction)
     const { id } = req.params;
     const organizationId = req.user!.organizationId;
 
-    const tax = await TaxMaster.findOneAndDelete({ _id: id, organizationId });
-    if (!tax) {
+    const existing = await TaxMaster.findOne({ _id: id, organizationId });
+    if (!existing) {
       res.status(404).json({ success: false, message: 'Tax record not found' });
       return;
     }
+
+    const blocker = await buildTaxMasterDeleteBlocker(organizationId, existing);
+    if (blocker) {
+      res.status(409).json({
+        success: false,
+        message: blocker.message,
+        deleteOrder: blocker.deleteOrder,
+      });
+      return;
+    }
+
+    const tax = await TaxMaster.findOneAndDelete({ _id: id, organizationId });
 
     await ActivityLog.create({
       organizationId,
