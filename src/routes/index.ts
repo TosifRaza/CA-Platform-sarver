@@ -35,7 +35,7 @@ router.post('/auth/logout', authCtrl.logout);
 router.get('/auth/me', authenticate, authCtrl.getMe);
 
 // --- Dashboard Routes ---
-router.get('/dashboard/stats', authenticate, dashCtrl.getDashboardStats);
+router.get('/dashboard/stats', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), dashCtrl.getDashboardStats);
 
 // --- Tax Group Master Routes ---
 router.get('/tax-groups', authenticate, taxGroupCtrl.getTaxGroups);
@@ -182,13 +182,13 @@ router.get('/documents/:id/download', authenticate, docCtrl.downloadDocument);
 router.delete('/documents/:id', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), docCtrl.deleteDocument);
 
 // --- Payments ---
-router.get('/payments', authenticate, paymentCtrl.getPayments);
+router.get('/payments', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), paymentCtrl.getPayments);
 router.post('/payments', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), paymentCtrl.createPayment);
 router.put('/payments/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), paymentCtrl.updatePayment);
 router.delete('/payments/:id', authenticate, requireRole(['Super Admin', 'CA Admin']), paymentCtrl.deletePayment);
 
 // --- Reports ---
-router.get('/reports/overview', authenticate, reportCtrl.getReportsOverview);
+router.get('/reports/overview', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), reportCtrl.getReportsOverview);
 
 // --- Notifications ---
 router.get('/notifications', authenticate, notifCtrl.getNotifications);
@@ -199,7 +199,7 @@ router.post('/notifications/mark-all-read', authenticate, notifCtrl.markAllAsRea
 router.get('/search', authenticate, searchCtrl.globalSearch);
 
 // --- Settings & Users ---
-router.get('/settings/general', authenticate, settingsCtrl.getGeneralSettings);
+router.get('/settings/general', authenticate, requireRole(['Super Admin', 'CA Admin', 'Manager']), settingsCtrl.getGeneralSettings);
 router.put('/settings/general', authenticate, requireRole(['Super Admin', 'CA Admin']), settingsCtrl.updateGeneralSettings);
 router.get('/settings/users', authenticate, requireRole(['Super Admin', 'CA Admin']), settingsCtrl.getUsers);
 router.post('/settings/users', authenticate, requireRole(['Super Admin', 'CA Admin']), settingsCtrl.createUser);

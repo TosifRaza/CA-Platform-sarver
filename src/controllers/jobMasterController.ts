@@ -354,8 +354,34 @@ export const getJobs = async (req: Request, res: Response, next: NextFunction): 
     if (clientId && clientId !== 'All') {
       query.clientId = clientId;
     }
-    const filterByEmployeeId =
-      employeeId && employeeId !== 'All' ? String(employeeId) : null;
+    const callerIsAdmin = isAdminRole(req.user!.role);
+    const callerEmployeeId = req.user!.employeeId ? String(req.user!.employeeId) : null;
+
+    if (!callerIsAdmin && !callerEmployeeId) {
+      res.json({
+        success: true,
+        data: {
+          jobs: [],
+          pagination: {
+            total: 0,
+            page: parseInt(page as string, 10) || 1,
+            limit: parseInt(limit as string, 10) || 50,
+            pages: 1,
+          },
+        },
+      });
+      return;
+    }
+
+    const filterByEmployeeId = !callerIsAdmin
+      ? callerEmployeeId
+      : employeeId && employeeId !== 'All'
+      ? String(employeeId)
+      : null;
+
+    if (!callerIsAdmin) {
+      query.status = query.status || { $ne: 'Unassigned' };
+    }
     if (isWorkPushed === 'true') {
       query.isWorkPushed = true;
     } else if (isWorkPushed === 'false') {
@@ -375,7 +401,7 @@ export const getJobs = async (req: Request, res: Response, next: NextFunction): 
     const skip = (pageNum - 1) * limitNum;
 
     const jobsQuery = JobMaster.find(query)
-      .populate('clientId', 'name businessName clientCode pan mobile email tagId')
+      .populate('clientId', 'name businessName clientCode pan mobile email alternateMobile secondaryEmail designation tagId')
       .populate('workMasterId', 'workName category timeline defaultPriority defaultDocuments defaultDocumentFiles taxId')
       .populate('clientWorkMappingId', 'mappingCode workGivenDate requestedDocuments documentRequestSentAt notes')
       .populate('employeeId', 'name employeeCode designation email mobile department')
@@ -390,6 +416,7 @@ export const getJobs = async (req: Request, res: Response, next: NextFunction): 
     if (filterByEmployeeId) {
       const allMatching = await jobsQuery;
       const filtered = allMatching.filter((j: any) => {
+        if (!callerIsAdmin && j.status === 'Unassigned') return false;
         const primaryId = j.employeeId?._id || j.employeeId;
         if (primaryId && String(primaryId) === filterByEmployeeId) return true;
         return Array.isArray(j.employeeIds) && j.employeeIds.map(String).includes(filterByEmployeeId);
@@ -426,7 +453,7 @@ export const getJobById = async (req: Request, res: Response, next: NextFunction
     const organizationId = req.user!.organizationId;
 
     const job = await JobMaster.findOne({ _id: id, organizationId })
-      .populate('clientId', 'name businessName clientCode pan tagId')
+      .populate('clientId', 'name businessName clientCode pan mobile email alternateMobile secondaryEmail designation tagId')
       .populate('workMasterId', 'workName category timeline defaultPriority')
       .populate('clientWorkMappingId', 'mappingCode workGivenDate')
       .populate('employeeId', 'name employeeCode designation email mobile')
@@ -441,6 +468,25 @@ export const getJobById = async (req: Request, res: Response, next: NextFunction
     }
 
     const [enriched] = await attachSwitchHistory(organizationId, [job]);
+
+    if (!isAdminRole(req.user!.role)) {
+      const empId = req.user!.employeeId ? String(req.user!.employeeId) : '';
+      const primaryId = String(enriched.employeeId?._id || enriched.employeeId || '');
+      const inList = Array.isArray(enriched.employeeIds) && enriched.employeeIds.map(String).includes(empId);
+      const inActiveAssign =
+        Array.isArray(enriched.employeeAssignments) &&
+        enriched.employeeAssignments.some(
+          (a: any) =>
+            String(a.employeeId?._id || a.employeeId || '') === empId && a.isActive !== false
+        );
+      if (!empId || enriched.status === 'Unassigned' || (primaryId !== empId && !inList && !inActiveAssign)) {
+        res.status(403).json({
+          success: false,
+          message: 'Forbidden: you can only access jobs assigned to you.',
+        });
+        return;
+      }
+    }
 
     res.json({
       success: true,
